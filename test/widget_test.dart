@@ -3,6 +3,7 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:content_kit/content_kit.dart';
@@ -13,12 +14,16 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:silvertape/accounts/account_models.dart';
+import 'package:silvertape/compose/compose_screen.dart';
 import 'package:silvertape/digest/digest_screen.dart';
 import 'package:silvertape/digest/digest_store.dart';
 import 'package:silvertape/following/following_screen.dart';
+import 'package:silvertape/l10n/app_strings.dart';
 import 'package:silvertape/main.dart';
 import 'package:silvertape/model/model_store.dart';
+import 'package:silvertape/settings/acknowledgements_screen.dart';
 import 'package:silvertape/theme/silvertape_theme.dart';
+import 'package:silvertape/thread/thread_screen.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
 void main() {
@@ -267,5 +272,116 @@ void main() {
     await badStore.downloadModel();
     expect(badStore.status, ModelDownloadStatus.failed);
     expect(await badStore.modelFile.exists(), isFalse);
+  });
+
+  testWidgets('ComposeScreen previews multi-part thread split', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SilverTapeTheme.light(),
+        home: const Scaffold(
+          body: ComposeScreen(maxCharacters: 60),
+        ),
+      ),
+    );
+
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Primeira frase longa para dividir a thread automaticamente. '
+      'Segunda frase longa garantindo duas ou mais partes no compositor.',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('PRÉVIA ('), findsOneWidget);
+    expect(find.textContaining('Parte 1/'), findsOneWidget);
+  });
+
+  test('ResumableThreadSender resumes from failed part without duplicating sent parts', () async {
+    final sentKeys = <String>[];
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      if (calls == 2) {
+        return http.Response('{"error":"temporary"}', 503);
+      }
+      sentKeys.add(request.headers['Idempotency-Key'] ?? '');
+      return http.Response(
+        jsonEncode({
+          'id': 'status-$calls',
+          'uri': 'https://example.social/s/$calls',
+          'created_at': '2026-12-10T12:00:00Z',
+          'content': '<p>part</p>',
+          'account': {'id': '1', 'username': 'me', 'acct': 'me'},
+        }),
+        200,
+      );
+    });
+
+    final sender = ResumableThreadSender(
+      backend: MastodonApiBackend(httpClient: client),
+      context: AccountContext(
+        serverBaseUrl: Uri.parse('https://example.social'),
+        accountId: '1',
+        accessToken: 'tok',
+      ),
+      parts: const ['Part 1', 'Part 2'],
+      visibility: 'public',
+      batchId: 'batch-1',
+    );
+
+    await expectLater(sender.sendRemaining(), throwsException);
+    expect(sender.sentCount, 1);
+    expect(sentKeys, ['batch-1-part-0']);
+
+    await sender.sendRemaining();
+    expect(sender.isComplete, isTrue);
+    expect(sentKeys, ['batch-1-part-0', 'batch-1-part-1']);
+  });
+
+  testWidgets('ThreadScreen, AcknowledgementsScreen, and AppStrings work', (
+    tester,
+  ) async {
+    const author = FediverseAccount(
+      id: '1',
+      username: 'marina',
+      acct: 'marina@bolha.one',
+      displayName: 'Marina',
+      note: '<p>Dev</p>',
+    );
+    final status = FediverseStatus(
+      id: 's1',
+      uri: 'u1',
+      createdAt: DateTime.utc(2026, 12, 10, 9, 14),
+      account: author,
+      spoilerText: 'Alerta',
+      content: '<p>Conteúdo oculto</p>',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SilverTapeTheme.light(),
+        home: ThreadScreen(
+          title: 'Marina',
+          statusIds: const ['s1'],
+          initialStatuses: [status],
+        ),
+      ),
+    );
+    expect(find.text('CW: Alerta'), findsOneWidget);
+    expect(find.text('Conteúdo oculto'), findsNothing);
+    await tester.tap(find.text('Mostrar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Conteúdo oculto'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SilverTapeTheme.dark(),
+        home: const AcknowledgementsScreen(),
+      ),
+    );
+    expect(find.textContaining('Data Not Collected'), findsOneWidget);
+    expect(find.text('llama.cpp (tag b4856)'), findsOneWidget);
+
+    expect(const AppStrings(isPortuguese: false).followingTab, 'Following');
+    expect(const AppStrings(isPortuguese: true).followingTab, 'Seguindo');
   });
 }

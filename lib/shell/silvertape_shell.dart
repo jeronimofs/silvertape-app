@@ -12,11 +12,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
 import '../accounts/account_models.dart';
+import '../compose/compose_screen.dart';
 import '../digest/digest_screen.dart';
 import '../digest/digest_store.dart';
+import '../explore/explore_screen.dart';
 import '../following/following_screen.dart';
 import '../model/model_store.dart';
+import '../settings/acknowledgements_screen.dart';
 import '../theme/silvertape_theme.dart';
+import '../thread/thread_screen.dart';
 import '../widgets/silvertape_ui.dart';
 
 enum SilverTapeDestination {
@@ -65,6 +69,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   OptOutMatcher? _loadedMatcher;
   late final DigestController _digestController;
   late final ModelStore _modelStore;
+  final FediverseBackend _backend = MastodonApiBackend();
   EnginePreference _enginePreference = EnginePreference.auto;
   final Set<String> _manualExcludedIds = {};
 
@@ -171,6 +176,17 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
           },
           onOpenSettings: () =>
               setState(() => _current = SilverTapeDestination.settings),
+          onOpenItem: (item) {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ThreadScreen(
+                  title: item.authorLabels.join(', '),
+                  statusIds: item.statusIds,
+                  backend: _backend,
+                ),
+              ),
+            );
+          },
         ),
       SilverTapeDestination.following => FollowingScreen(
           accounts: widget.followedAccounts,
@@ -182,32 +198,10 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
             }
           }),
         ),
-      SilverTapeDestination.explore => Column(
-          children: [
-            const SilverTapeHeader(title: 'Explorar & Notificações'),
-            Expanded(
-              child: SilverTapeEmptyState(
-                icon: Icons.search_rounded,
-                title: 'Busca e notificações',
-                message: active == null
-                    ? 'Conecte uma conta para buscar perfis, hashtags ou resolver URLs remotas.'
-                    : 'Resolva URLs remotas pelo seu servidor e acompanhe menções, impulsos e favoritos.',
-              ),
-            ),
-          ],
-        ),
-      SilverTapeDestination.compose => const Column(
-          children: [
-            SilverTapeHeader(title: 'Novo post (Thread longa)'),
-            Expanded(
-              child: SilverTapeEmptyState(
-                icon: Icons.edit_outlined,
-                title: 'Compositor de threads',
-                message:
-                    'Escreva textos longos com divisão automática, contagem fiel ao servidor e retomada segura.',
-              ),
-            ),
-          ],
+      SilverTapeDestination.explore => ExploreScreen(backend: _backend),
+      SilverTapeDestination.compose => ComposeScreen(
+          maxCharacters: active?.maxCharacters ?? 500,
+          backend: _backend,
         ),
       SilverTapeDestination.settings => _SettingsView(
           accountStore: widget.accountStore,
@@ -763,6 +757,39 @@ class _SettingsView extends StatelessWidget {
                     ),
                   );
                 },
+              ),
+              const SizedBox(height: 16),
+              SilverTapeCard(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AcknowledgementsScreen(),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 18,
+                      color: colors.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Privacidade & Reconhecimentos (Licenças)',
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: colors.textSecondary,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
