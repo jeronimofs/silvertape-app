@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:silvertape/accounts/account_models.dart';
+import 'package:silvertape/accounts/oauth_coordinator.dart';
 import 'package:silvertape/compose/compose_screen.dart';
 import 'package:silvertape/digest/digest_screen.dart';
 import 'package:silvertape/digest/digest_store.dart';
@@ -25,6 +26,17 @@ import 'package:silvertape/settings/acknowledgements_screen.dart';
 import 'package:silvertape/theme/silvertape_theme.dart';
 import 'package:silvertape/thread/thread_screen.dart';
 import 'package:summarization_kit/summarization_kit.dart';
+
+class _FakeOAuthLauncher implements OAuthSessionLauncher {
+  @override
+  Future<Uri> authenticate({
+    required Uri authUrl,
+    required String callbackScheme,
+  }) async {
+    final state = authUrl.queryParameters['state'] ?? '';
+    return Uri.parse('$callbackScheme://oauth?code=auth_code_1&state=$state');
+  }
+}
 
 void main() {
   testWidgets('renders unified light and dark themes and switches tabs', (
@@ -383,5 +395,60 @@ void main() {
 
     expect(const AppStrings(isPortuguese: false).followingTab, 'Following');
     expect(const AppStrings(isPortuguese: true).followingTab, 'Seguindo');
+  });
+
+  test('OAuthCoordinator completes full PKCE login and verifies credentials', () async {
+    final client = MockClient((request) async {
+      if (request.url.path == '/.well-known/oauth-authorization-server') {
+        return http.Response('Not found', 404);
+      }
+      if (request.url.path == '/api/v1/apps') {
+        return http.Response(
+          jsonEncode({'client_id': 'cid', 'client_secret': 'csec'}),
+          200,
+        );
+      }
+      if (request.url.path == '/oauth/token') {
+        return http.Response(
+          jsonEncode({'access_token': 'real_tok_123', 'token_type': 'Bearer'}),
+          200,
+        );
+      }
+      if (request.url.path == '/api/v1/accounts/verify_credentials') {
+        return http.Response(
+          jsonEncode({
+            'id': '42',
+            'username': 'jeronimo',
+            'acct': 'jeronimo',
+            'display_name': 'Jerônimo',
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/api/v2/instance') {
+        return http.Response(
+          jsonEncode({
+            'domain': 'bolha.us',
+            'title': 'Bolha',
+            'configuration': {
+              'statuses': {'max_characters': 500},
+            },
+          }),
+          200,
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    final coordinator = OAuthCoordinator(
+      backend: MastodonApiBackend(httpClient: client),
+      launcher: _FakeOAuthLauncher(),
+    );
+
+    final result = await coordinator.login('bolha.us');
+    expect(result.accessToken, 'real_tok_123');
+    expect(result.account.serverHost, 'bolha.us');
+    expect(result.account.handle, 'jeronimo@bolha.us');
+    expect(result.account.displayName, 'Jerônimo');
   });
 }

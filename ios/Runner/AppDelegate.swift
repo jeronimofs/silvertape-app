@@ -13,5 +13,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     OsLlmChannel.register(with: engineBridge.pluginRegistry)
+    OAuthChannel.register(with: engineBridge.pluginRegistry)
+    VaultChannel.register(with: engineBridge.pluginRegistry)
   }
 }

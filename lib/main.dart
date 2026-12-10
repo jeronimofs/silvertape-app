@@ -3,9 +3,12 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts/account_models.dart';
+import 'accounts/oauth_coordinator.dart';
 import 'shell/silvertape_shell.dart';
 import 'theme/silvertape_theme.dart';
 
@@ -35,8 +38,21 @@ class _SilverTapeAppState extends State<SilverTapeApp> {
   @override
   void initState() {
     super.initState();
-    _accountStore =
-        widget.accountStore ?? AccountStore(tokenVault: InMemoryTokenVault());
+    if (widget.accountStore != null) {
+      _accountStore = widget.accountStore!;
+    } else {
+      final home = Platform.environment['HOME'];
+      final appDir = (home != null &&
+              home.isNotEmpty &&
+              (Platform.isIOS || Platform.isMacOS))
+          ? '$home/Library/Application Support/silvertape'
+          : '${Directory.systemTemp.path}/silvertape';
+      _accountStore = AccountStore(
+        tokenVault: PlatformTokenVault(),
+        accountsFile: File('$appDir/accounts.json'),
+      );
+      _accountStore.loadSaved();
+    }
     _themeMode = widget.initialThemeMode;
   }
 

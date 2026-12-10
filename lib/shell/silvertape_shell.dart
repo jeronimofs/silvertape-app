@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
 import '../accounts/account_models.dart';
+import '../accounts/oauth_coordinator.dart';
 import '../compose/compose_screen.dart';
 import '../digest/digest_screen.dart';
 import '../digest/digest_store.dart';
@@ -70,12 +71,17 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   late final DigestController _digestController;
   late final ModelStore _modelStore;
   final FediverseBackend _backend = MastodonApiBackend();
+  late final OAuthCoordinator _oauthCoordinator =
+      OAuthCoordinator(backend: _backend);
+  AccountContext? _activeContext;
   EnginePreference _enginePreference = EnginePreference.auto;
   final Set<String> _manualExcludedIds = {};
 
   @override
   void initState() {
     super.initState();
+    widget.accountStore.addListener(_syncActiveContext);
+    _syncActiveContext();
     _digestController = widget.digestController ??
         DigestController(
           dataSource: FediverseDigestDataSource(MastodonApiBackend()),
@@ -95,6 +101,19 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
       _loadedMatcher = widget.optOutMatcher;
     } else {
       _loadPatterns();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.accountStore.removeListener(_syncActiveContext);
+    super.dispose();
+  }
+
+  Future<void> _syncActiveContext() async {
+    final ctx = await widget.accountStore.activeContext();
+    if (mounted) {
+      setState(() => _activeContext = ctx);
     }
   }
 
@@ -202,13 +221,18 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
             }
           }),
         ),
-      SilverTapeDestination.explore => ExploreScreen(backend: _backend),
+      SilverTapeDestination.explore => ExploreScreen(
+          backend: _backend,
+          accountContext: _activeContext,
+        ),
       SilverTapeDestination.compose => ComposeScreen(
           maxCharacters: active?.maxCharacters ?? 500,
           backend: _backend,
+          accountContext: _activeContext,
         ),
       SilverTapeDestination.settings => _SettingsView(
           accountStore: widget.accountStore,
+          oauthCoordinator: _oauthCoordinator,
           modelStore: _modelStore,
           enginePreference: _enginePreference,
           onEnginePreferenceChanged: (pref) =>
@@ -437,6 +461,7 @@ class _BottomBar extends StatelessWidget {
 class _SettingsView extends StatelessWidget {
   const _SettingsView({
     required this.accountStore,
+    required this.oauthCoordinator,
     required this.modelStore,
     required this.enginePreference,
     required this.onEnginePreferenceChanged,
@@ -445,6 +470,7 @@ class _SettingsView extends StatelessWidget {
   });
 
   final AccountStore accountStore;
+  final OAuthCoordinator oauthCoordinator;
   final ModelStore modelStore;
   final EnginePreference enginePreference;
   final ValueChanged<EnginePreference> onEnginePreferenceChanged;
@@ -589,7 +615,7 @@ class _SettingsView extends StatelessWidget {
                         ),
                     const SizedBox(height: 6),
                     FilledButton.icon(
-                      onPressed: () => _showDemoLoginDialog(context),
+                      onPressed: () => _showOAuthLoginDialog(context),
                       icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
                       label: const Text('Adicionar conta (OAuth + PKCE)'),
                     ),
@@ -802,48 +828,87 @@ class _SettingsView extends StatelessWidget {
     );
   }
 
-  Future<void> _showDemoLoginDialog(BuildContext context) async {
-    final controller = TextEditingController(text: 'mastodon.social');
-    final confirmed = await showDialog<bool>(
+  Future<void> _showOAuthLoginDialog(BuildContext context) async {
+    final controller = TextEditingController(text: 'bolha.us');
+    String? errorText;
+    var loading = false;
+
+    await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Conectar instância'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Servidor do fediverso',
-            hintText: 'ex: mastodon.social',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Conectar'),
-          ),
-        ],
-      ),
+      barrierDismissible: !loading,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final colors = SilverTapeTheme.colorsOf(dialogContext);
+            return AlertDialog(
+              title: const Text('Conectar instância (OAuth + PKCE)'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: controller,
+                    enabled: !loading,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Servidor do fediverso',
+                      hintText: 'ex: bolha.us ou mastodon.social',
+                    ),
+                  ),
+                  if (loading) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (errorText != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      errorText!,
+                      style: TextStyle(color: colors.danger, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed:
+                      loading ? null : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: loading
+                      ? null
+                      : () async {
+                          final raw = controller.text.trim();
+                          if (raw.isEmpty) return;
+                          setDialogState(() {
+                            loading = true;
+                            errorText = null;
+                          });
+                          try {
+                            final res = await oauthCoordinator.login(raw);
+                            await accountStore.addAccount(
+                              res.account,
+                              res.accessToken,
+                            );
+                            if (dialogContext.mounted) {
+                              Navigator.of(dialogContext).pop();
+                            }
+                          } catch (e) {
+                            setDialogState(() {
+                              loading = false;
+                              errorText = e.toString();
+                            });
+                          }
+                        },
+                  child: const Text('Entrar no navegador'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
-    if (confirmed == true && controller.text.trim().isNotEmpty) {
-      final host = controller.text
-          .trim()
-          .replaceFirst(RegExp(r'^https?://'), '')
-          .split('/')
-          .first
-          .toLowerCase();
-      await accountStore.addAccount(
-        StoredAccount(
-          serverHost: host,
-          accountId: 'preview-1',
-          handle: 'usuario@$host',
-          displayName: 'Conta Preview',
-        ),
-        'preview-token',
-      );
-    }
     controller.dispose();
   }
 }

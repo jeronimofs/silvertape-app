@@ -3,6 +3,9 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter/foundation.dart';
 
@@ -53,6 +56,28 @@ class StoredAccount {
       needsRelogin: needsRelogin ?? this.needsRelogin,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'serverHost': serverHost,
+        'accountId': accountId,
+        'handle': handle,
+        'displayName': displayName,
+        if (avatarUrl != null) 'avatarUrl': avatarUrl,
+        'maxCharacters': maxCharacters,
+        'needsRelogin': needsRelogin,
+      };
+
+  factory StoredAccount.fromJson(Map<String, dynamic> json) {
+    return StoredAccount(
+      serverHost: json['serverHost'] as String? ?? '',
+      accountId: json['accountId'] as String? ?? '',
+      handle: json['handle'] as String? ?? '',
+      displayName: json['displayName'] as String? ?? '',
+      avatarUrl: json['avatarUrl'] as String?,
+      maxCharacters: json['maxCharacters'] as int? ?? 500,
+      needsRelogin: json['needsRelogin'] as bool? ?? false,
+    );
+  }
 }
 
 /// Abstract device-only credential vault (§9, §11).
@@ -82,11 +107,49 @@ class InMemoryTokenVault implements TokenVault {
 
 /// Manages signed-in fediverse accounts and active account selection (§11).
 class AccountStore extends ChangeNotifier {
-  AccountStore({required this.tokenVault});
+  AccountStore({
+    required this.tokenVault,
+    this.accountsFile,
+  });
 
   final TokenVault tokenVault;
+  final File? accountsFile;
   final List<StoredAccount> _accounts = [];
   String? _activeKey;
+
+  Future<void> loadSaved() async {
+    final file = accountsFile;
+    if (file == null || !await file.exists()) return;
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        final rawList = decoded['accounts'] as List<Object?>? ?? const [];
+        _accounts
+          ..clear()
+          ..addAll(
+            rawList
+                .whereType<Map<String, dynamic>>()
+                .map(StoredAccount.fromJson),
+          );
+        _activeKey = decoded['activeKey'] as String?;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Ignore corrupt local file safely.
+    }
+  }
+
+  Future<void> _persist() async {
+    final file = accountsFile;
+    if (file == null) return;
+    await file.parent.create(recursive: true);
+    await file.writeAsString(
+      jsonEncode({
+        'activeKey': _activeKey,
+        'accounts': _accounts.map((a) => a.toJson()).toList(growable: false),
+      }),
+    );
+  }
 
   List<StoredAccount> get accounts => List.unmodifiable(_accounts);
 
@@ -108,12 +171,14 @@ class AccountStore extends ChangeNotifier {
       _accounts.add(account);
     }
     _activeKey = account.accountKey;
+    await _persist();
     notifyListeners();
   }
 
   void selectAccount(String accountKey) {
     if (_accounts.any((a) => a.accountKey == accountKey)) {
       _activeKey = accountKey;
+      _persist();
       notifyListeners();
     }
   }
@@ -122,6 +187,7 @@ class AccountStore extends ChangeNotifier {
     final idx = _accounts.indexWhere((a) => a.accountKey == accountKey);
     if (idx < 0) return;
     _accounts[idx] = _accounts[idx].copyWith(needsRelogin: true);
+    _persist();
     notifyListeners();
   }
 
@@ -131,6 +197,7 @@ class AccountStore extends ChangeNotifier {
     if (_activeKey == accountKey) {
       _activeKey = _accounts.isNotEmpty ? _accounts.first.accountKey : null;
     }
+    await _persist();
     notifyListeners();
   }
 
