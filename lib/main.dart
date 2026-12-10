@@ -1,0 +1,58 @@
+// SilverTape — https://github.com/jeronimofs/silvertape-app
+// Copyright 2026 Jerônimo Fagundes da Silva
+// Licensed under the PolyForm Noncommercial License 1.0.0
+// (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
+
+import 'package:material_ui/material_ui.dart';
+
+import 'accounts/account_models.dart';
+import 'shell/silvertape_shell.dart';
+import 'theme/silvertape_theme.dart';
+
+void main() {
+  runApp(const SilverTapeApp());
+}
+
+/// Root widget for the unified cross-platform SilverTape application.
+class SilverTapeApp extends StatefulWidget {
+  const SilverTapeApp({
+    super.key,
+    this.accountStore,
+    this.initialThemeMode = ThemeMode.system,
+  });
+
+  final AccountStore? accountStore;
+  final ThemeMode initialThemeMode;
+
+  @override
+  State<SilverTapeApp> createState() => _SilverTapeAppState();
+}
+
+class _SilverTapeAppState extends State<SilverTapeApp> {
+  late final AccountStore _accountStore;
+  late ThemeMode _themeMode;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountStore =
+        widget.accountStore ?? AccountStore(tokenVault: InMemoryTokenVault());
+    _themeMode = widget.initialThemeMode;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'SilverTape',
+      debugShowCheckedModeBanner: false,
+      theme: SilverTapeTheme.light(),
+      darkTheme: SilverTapeTheme.dark(),
+      themeMode: _themeMode,
+      home: SilverTapeShell(
+        accountStore: _accountStore,
+        themeMode: _themeMode,
+        onThemeModeChanged: (mode) => setState(() => _themeMode = mode),
+      ),
+    );
+  }
+}

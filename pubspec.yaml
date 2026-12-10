@@ -1,0 +1,26 @@
+name: silvertape
+description: "Cross-platform fediverse client with on-device LLM digests."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  content_kit:
+    path: packages/content_kit
+  fediverse_kit:
+    path: packages/fediverse_kit
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  summarization_kit:
+    path: packages/summarization_kit
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

@@ -40,3 +40,16 @@ jobs:
           dart pub get
           dart analyze --fatal-infos
           dart test
+
+  flutter-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Analyze & test Flutter app
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter test
