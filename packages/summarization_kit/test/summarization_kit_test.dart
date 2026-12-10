@@ -107,6 +107,36 @@ class _StubLlamaRuntime implements LlamaNativeRuntime {
   }
 }
 
+class _FakeOsBridge implements OsLocalLlmBridge {
+  _FakeOsBridge({this.available = true, this.throwGuardrail = false});
+
+  final bool available;
+  final bool throwGuardrail;
+
+  @override
+  Future<OsLlmAvailability> checkAvailability(String languageTag) async {
+    return OsLlmAvailability(
+      available: available,
+      providerName: 'Apple Foundation Models',
+    );
+  }
+
+  @override
+  Future<String> summarize({
+    required String systemPrompt,
+    required String userPrompt,
+    required String languageTag,
+  }) async {
+    if (throwGuardrail) {
+      throw const OsLlmException(
+        code: 'guardrail_violation',
+        message: 'Blocked',
+      );
+    }
+    return 'Resumo via OS Local LLM.';
+  }
+}
+
 void main() {
   late OptOutMatcher matcher;
 
@@ -294,5 +324,53 @@ void main() {
 
     await engine.unload();
     expect(runtime.unloaded, isTrue);
+  });
+
+  test('EngineSelector picks OS local when available, falls back or blocks below 6 GB', () async {
+    const selector = EngineSelector();
+    final llama = MockSummarizationEngine();
+
+    // Below 6 GB RAM floor -> unavailableReason
+    final lowRam = await selector.select(
+      physicalMemoryBytes: 4 * 1024 * 1024 * 1024,
+      preference: EnginePreference.auto,
+      languageTag: 'pt-BR',
+      osBridge: _FakeOsBridge(available: true),
+      llamaModelReady: true,
+      llamaEngine: llama,
+    );
+    expect(lowRam.isReady, isFalse);
+    expect(lowRam.unavailableReason, isNotNull);
+
+    // Auto with OS available -> OsLocalSummarizationEngine
+    final osSelected = await selector.select(
+      physicalMemoryBytes: 6 * 1024 * 1024 * 1024,
+      preference: EnginePreference.auto,
+      languageTag: 'pt-BR',
+      osBridge: _FakeOsBridge(available: true),
+      llamaModelReady: true,
+      llamaEngine: llama,
+    );
+    expect(osSelected.engine?.id, EngineId.osLocal);
+
+    // Force llama.cpp -> selects llamaEngine
+    final forced = await selector.select(
+      physicalMemoryBytes: 6 * 1024 * 1024 * 1024,
+      preference: EnginePreference.forceLlamaCpp,
+      languageTag: 'pt-BR',
+      osBridge: _FakeOsBridge(available: true),
+      llamaModelReady: true,
+      llamaEngine: llama,
+    );
+    expect(forced.engine, same(llama));
+
+    // Guardrail violation handled cleanly
+    final guardrailEngine = OsLocalSummarizationEngine(
+      bridge: _FakeOsBridge(throwGuardrail: true),
+    );
+    final res = await guardrailEngine.summarize(
+      const ClusterRequest(clusterId: 'c', systemPrompt: 's', userPrompt: 'u'),
+    );
+    expect(res.blockedByGuardrail, isTrue);
   });
 }

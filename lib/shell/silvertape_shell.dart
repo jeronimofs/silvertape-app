@@ -65,6 +65,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   OptOutMatcher? _loadedMatcher;
   late final DigestController _digestController;
   late final ModelStore _modelStore;
+  EnginePreference _enginePreference = EnginePreference.auto;
   final Set<String> _manualExcludedIds = {};
 
   @override
@@ -211,6 +212,9 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
       SilverTapeDestination.settings => _SettingsView(
           accountStore: widget.accountStore,
           modelStore: _modelStore,
+          enginePreference: _enginePreference,
+          onEnginePreferenceChanged: (pref) =>
+              setState(() => _enginePreference = pref),
           themeMode: widget.themeMode,
           onThemeModeChanged: widget.onThemeModeChanged,
         ),
@@ -436,12 +440,16 @@ class _SettingsView extends StatelessWidget {
   const _SettingsView({
     required this.accountStore,
     required this.modelStore,
+    required this.enginePreference,
+    required this.onEnginePreferenceChanged,
     required this.themeMode,
     required this.onThemeModeChanged,
   });
 
   final AccountStore accountStore;
   final ModelStore modelStore;
+  final EnginePreference enginePreference;
+  final ValueChanged<EnginePreference> onEnginePreferenceChanged;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -601,6 +609,51 @@ class _SettingsView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
+              SilverTapeCard(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    for (final pref in <(EnginePreference, String)>[
+                      (EnginePreference.auto, 'Automático (OS / llama.cpp)'),
+                      (EnginePreference.forceLlamaCpp, 'Forçar llama.cpp'),
+                    ])
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: InkWell(
+                            onTap: () => onEnginePreferenceChanged(pref.$1),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 8,
+                                horizontal: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: enginePreference == pref.$1
+                                    ? colors.accentSoft
+                                    : colors.surfaceAlt,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                pref.$2,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: enginePreference == pref.$1
+                                      ? colors.accent
+                                      : colors.textSecondary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
               ListenableBuilder(
                 listenable: modelStore,
                 builder: (context, _) {

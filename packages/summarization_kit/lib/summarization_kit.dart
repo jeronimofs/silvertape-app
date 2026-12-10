@@ -8,8 +8,10 @@
 library;
 
 export 'src/digest_pipeline.dart';
+export 'src/engine_selector.dart';
 export 'src/llama_cpp_engine.dart';
 export 'src/map_reduce_summarizer.dart';
+export 'src/os_local_engine.dart';
 export 'src/output_validator.dart';
 export 'src/prompt_builder.dart';
 export 'src/summarization_engine.dart';
