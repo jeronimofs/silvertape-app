@@ -8,6 +8,7 @@
 library;
 
 export 'src/digest_pipeline.dart';
+export 'src/llama_cpp_engine.dart';
 export 'src/map_reduce_summarizer.dart';
 export 'src/output_validator.dart';
 export 'src/prompt_builder.dart';

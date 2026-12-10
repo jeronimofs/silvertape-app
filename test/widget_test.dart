@@ -6,14 +6,18 @@
 import 'dart:io';
 
 import 'package:content_kit/content_kit.dart';
+import 'package:crypto/crypto.dart';
 import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:silvertape/accounts/account_models.dart';
 import 'package:silvertape/digest/digest_screen.dart';
 import 'package:silvertape/digest/digest_store.dart';
 import 'package:silvertape/following/following_screen.dart';
 import 'package:silvertape/main.dart';
+import 'package:silvertape/model/model_store.dart';
 import 'package:silvertape/theme/silvertape_theme.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
@@ -203,5 +207,65 @@ void main() {
       find.textContaining('Resumos gerados localmente no seu dispositivo por IA'),
       findsOneWidget,
     );
+  });
+
+  test('ModelStore downloads, verifies SHA-256, rejects bad hash, and deletes', () async {
+    final tempDir = await Directory.systemTemp.createTemp('st_model_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final payload = 'fake-gguf-weights'.codeUnits;
+    final expectedSha = sha256.convert(payload).toString();
+
+    final okClient = MockClient.streaming((request, bodyStream) async {
+      return http.StreamedResponse(
+        Stream<List<int>>.value(payload),
+        200,
+        contentLength: payload.length,
+      );
+    });
+
+    final goodStore = ModelStore(
+      storageDirectory: tempDir,
+      catalogEntry: ModelCatalogEntry(
+        id: 'Qwen/Qwen3-1.7B',
+        displayName: 'Qwen3-1.7B',
+        filename: 'test.gguf',
+        downloadUrl: Uri.parse('https://example.org/test.gguf'),
+        expectedBytes: payload.length,
+        expectedSha256: expectedSha,
+        license: 'Apache-2.0',
+      ),
+      httpClient: okClient,
+    );
+
+    await goodStore.downloadModel();
+    expect(goodStore.status, ModelDownloadStatus.ready);
+    expect(await goodStore.modelFile.exists(), isTrue);
+
+    await goodStore.deleteModel();
+    expect(goodStore.status, ModelDownloadStatus.notDownloaded);
+    expect(await goodStore.modelFile.exists(), isFalse);
+
+    final badStore = ModelStore(
+      storageDirectory: tempDir,
+      catalogEntry: ModelCatalogEntry(
+        id: 'Qwen/Qwen3-1.7B',
+        displayName: 'Qwen3-1.7B',
+        filename: 'bad.gguf',
+        downloadUrl: Uri.parse('https://example.org/bad.gguf'),
+        expectedBytes: payload.length,
+        expectedSha256: '0000000000000000000000000000000000000000000000000000000000000000',
+        license: 'Apache-2.0',
+      ),
+      httpClient: okClient,
+    );
+
+    await badStore.downloadModel();
+    expect(badStore.status, ModelDownloadStatus.failed);
+    expect(await badStore.modelFile.exists(), isFalse);
   });
 }

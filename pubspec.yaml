@@ -9,10 +9,12 @@ environment:
 dependencies:
   content_kit:
     path: packages/content_kit
+  crypto: ^3.0.6
   fediverse_kit:
     path: packages/fediverse_kit
   flutter:
     sdk: flutter
+  http: ^1.2.2
   material_ui: ^1.1.0
   summarization_kit:
     path: packages/summarization_kit

@@ -3,6 +3,8 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'dart:io';
+
 import 'package:content_kit/content_kit.dart';
 import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -13,6 +15,7 @@ import '../accounts/account_models.dart';
 import '../digest/digest_screen.dart';
 import '../digest/digest_store.dart';
 import '../following/following_screen.dart';
+import '../model/model_store.dart';
 import '../theme/silvertape_theme.dart';
 import '../widgets/silvertape_ui.dart';
 
@@ -42,6 +45,7 @@ class SilverTapeShell extends StatefulWidget {
     this.followedAccounts = const [],
     this.optOutMatcher,
     this.digestController,
+    this.modelStore,
   });
 
   final AccountStore accountStore;
@@ -50,6 +54,7 @@ class SilverTapeShell extends StatefulWidget {
   final List<FediverseAccount> followedAccounts;
   final OptOutMatcher? optOutMatcher;
   final DigestController? digestController;
+  final ModelStore? modelStore;
 
   @override
   State<SilverTapeShell> createState() => _SilverTapeShellState();
@@ -59,6 +64,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   SilverTapeDestination _current = SilverTapeDestination.digest;
   OptOutMatcher? _loadedMatcher;
   late final DigestController _digestController;
+  late final ModelStore _modelStore;
   final Set<String> _manualExcludedIds = {};
 
   @override
@@ -70,6 +76,11 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
           storage: InMemoryDigestStorage(),
           engine: MockSummarizationEngine(),
         );
+    _modelStore = widget.modelStore ??
+        ModelStore(
+          storageDirectory: Directory('${Directory.systemTemp.path}/silvertape_models'),
+        );
+    _modelStore.refreshStatus();
     if (widget.optOutMatcher != null) {
       _loadedMatcher = widget.optOutMatcher;
     } else {
@@ -199,6 +210,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
         ),
       SilverTapeDestination.settings => _SettingsView(
           accountStore: widget.accountStore,
+          modelStore: _modelStore,
           themeMode: widget.themeMode,
           onThemeModeChanged: widget.onThemeModeChanged,
         ),
@@ -423,11 +435,13 @@ class _BottomBar extends StatelessWidget {
 class _SettingsView extends StatelessWidget {
   const _SettingsView({
     required this.accountStore,
+    required this.modelStore,
     required this.themeMode,
     required this.onThemeModeChanged,
   });
 
   final AccountStore accountStore;
+  final ModelStore modelStore;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -575,6 +589,127 @@ class _SettingsView extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'MOTOR DE RESUMO (ON-DEVICE)',
+                style: TextStyle(
+                  color: colors.textSecondary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.4,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListenableBuilder(
+                listenable: modelStore,
+                builder: (context, _) {
+                  final st = modelStore.status;
+                  return SilverTapeCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    modelStore.entry.displayName,
+                                    style: TextStyle(
+                                      color: colors.textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${modelStore.entry.license} • ~1,18 GB • llama.cpp',
+                                    style: TextStyle(
+                                      color: colors.textSecondary,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SilverTapePill(
+                              label: switch (st) {
+                                ModelDownloadStatus.ready => 'Pronto',
+                                ModelDownloadStatus.downloading => 'Baixando',
+                                ModelDownloadStatus.verifying => 'Verificando',
+                                ModelDownloadStatus.failed => 'Erro',
+                                ModelDownloadStatus.notDownloaded => 'Não baixado',
+                              },
+                              tone: switch (st) {
+                                ModelDownloadStatus.ready =>
+                                  SilverTapePillTone.success,
+                                ModelDownloadStatus.downloading ||
+                                ModelDownloadStatus.verifying =>
+                                  SilverTapePillTone.accent,
+                                ModelDownloadStatus.failed =>
+                                  SilverTapePillTone.danger,
+                                ModelDownloadStatus.notDownloaded =>
+                                  SilverTapePillTone.neutral,
+                              },
+                            ),
+                          ],
+                        ),
+                        if (st == ModelDownloadStatus.downloading) ...[
+                          const SizedBox(height: 10),
+                          LinearProgressIndicator(
+                            value: modelStore.progressFraction,
+                            backgroundColor: colors.surfaceAlt,
+                            color: colors.accent,
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: modelStore.cancelDownload,
+                              child: Text(
+                                'Cancelar download',
+                                style: TextStyle(color: colors.danger),
+                              ),
+                            ),
+                          ),
+                        ] else if (st == ModelDownloadStatus.ready) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: modelStore.deleteModel,
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 16,
+                              color: colors.danger,
+                            ),
+                            label: Text(
+                              'Remover modelo',
+                              style: TextStyle(color: colors.danger),
+                            ),
+                          ),
+                        ] else ...[
+                          if (modelStore.errorMessage != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              modelStore.errorMessage!,
+                              style: TextStyle(
+                                color: colors.danger,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            onPressed: () => modelStore.downloadModel(),
+                            icon: const Icon(Icons.download_rounded, size: 16),
+                            label: const Text('Baixar modelo (~1,18 GB)'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ],
           ),

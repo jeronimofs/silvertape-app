@@ -79,6 +79,34 @@ class _InMemoryDigestStorage implements DigestStorage {
   }
 }
 
+class _StubLlamaRuntime implements LlamaNativeRuntime {
+  bool loaded = false;
+  bool unloaded = false;
+
+  @override
+  Future<void> load(LlamaCppConfig config) async {
+    loaded = true;
+    unloaded = false;
+  }
+
+  @override
+  Future<String> generate({
+    required String systemPrompt,
+    required String userPrompt,
+    required int maxTokens,
+    required double temperature,
+    required int seed,
+  }) async {
+    return '<think>raciocínio interno</think>Resumo Qwen limpo.';
+  }
+
+  @override
+  Future<void> unload() async {
+    unloaded = true;
+    loaded = false;
+  }
+}
+
 void main() {
   late OptOutMatcher matcher;
 
@@ -243,5 +271,28 @@ void main() {
     );
     expect(summary, isNotEmpty);
     expect(engine.recordedRequests.length, greaterThan(1));
+  });
+
+  test('LlamaCppSummarizationEngine manages lifecycle and strips <think>', () async {
+    final runtime = _StubLlamaRuntime();
+    final engine = LlamaCppSummarizationEngine(
+      config: const LlamaCppConfig(modelPath: '/tmp/model.gguf'),
+      runtime: runtime,
+    );
+
+    await engine.prepare();
+    expect(runtime.loaded, isTrue);
+
+    final out = await engine.summarize(
+      const ClusterRequest(
+        clusterId: 'c1',
+        systemPrompt: 'sys',
+        userPrompt: '<posts>\n[1] Alice:\nOlá\n</posts>',
+      ),
+    );
+    expect(out.text, 'Resumo Qwen limpo.');
+
+    await engine.unload();
+    expect(runtime.unloaded, isTrue);
   });
 }
