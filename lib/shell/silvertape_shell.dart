@@ -7,8 +7,11 @@ import 'package:content_kit/content_kit.dart';
 import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
+import 'package:summarization_kit/summarization_kit.dart';
 
 import '../accounts/account_models.dart';
+import '../digest/digest_screen.dart';
+import '../digest/digest_store.dart';
 import '../following/following_screen.dart';
 import '../theme/silvertape_theme.dart';
 import '../widgets/silvertape_ui.dart';
@@ -38,6 +41,7 @@ class SilverTapeShell extends StatefulWidget {
     required this.onThemeModeChanged,
     this.followedAccounts = const [],
     this.optOutMatcher,
+    this.digestController,
   });
 
   final AccountStore accountStore;
@@ -45,6 +49,7 @@ class SilverTapeShell extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final List<FediverseAccount> followedAccounts;
   final OptOutMatcher? optOutMatcher;
+  final DigestController? digestController;
 
   @override
   State<SilverTapeShell> createState() => _SilverTapeShellState();
@@ -53,11 +58,18 @@ class SilverTapeShell extends StatefulWidget {
 class _SilverTapeShellState extends State<SilverTapeShell> {
   SilverTapeDestination _current = SilverTapeDestination.digest;
   OptOutMatcher? _loadedMatcher;
+  late final DigestController _digestController;
   final Set<String> _manualExcludedIds = {};
 
   @override
   void initState() {
     super.initState();
+    _digestController = widget.digestController ??
+        DigestController(
+          dataSource: FediverseDigestDataSource(MastodonApiBackend()),
+          storage: InMemoryDigestStorage(),
+          engine: MockSummarizationEngine(),
+        );
     if (widget.optOutMatcher != null) {
       _loadedMatcher = widget.optOutMatcher;
     } else {
@@ -133,9 +145,18 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
     final active = widget.accountStore.activeAccount;
 
     return switch (_current) {
-      SilverTapeDestination.digest => _DigestPlaceholderView(
-          activeAccount: active,
+      SilverTapeDestination.digest => DigestScreen(
           accountStore: widget.accountStore,
+          digestController: _digestController,
+          onRefresh: () async {
+            final ctx = await widget.accountStore.activeContext();
+            if (ctx == null) return;
+            await _digestController.runDigest(
+              context: ctx,
+              matcher: _loadedMatcher ?? OptOutMatcher(rules: const []),
+              manualExcludedIds: _manualExcludedIds,
+            );
+          },
           onOpenSettings: () =>
               setState(() => _current = SilverTapeDestination.settings),
         ),
@@ -149,15 +170,16 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
             }
           }),
         ),
-      SilverTapeDestination.explore => const Column(
+      SilverTapeDestination.explore => Column(
           children: [
-            SilverTapeHeader(title: 'Explorar & Notificações'),
+            const SilverTapeHeader(title: 'Explorar & Notificações'),
             Expanded(
               child: SilverTapeEmptyState(
                 icon: Icons.search_rounded,
                 title: 'Busca e notificações',
-                message:
-                    'Resolva URLs remotas pelo seu servidor e acompanhe menções, impulsos e favoritos.',
+                message: active == null
+                    ? 'Conecte uma conta para buscar perfis, hashtags ou resolver URLs remotas.'
+                    : 'Resolva URLs remotas pelo seu servidor e acompanhe menções, impulsos e favoritos.',
               ),
             ),
           ],
@@ -394,124 +416,6 @@ class _BottomBar extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _DigestPlaceholderView extends StatelessWidget {
-  const _DigestPlaceholderView({
-    required this.activeAccount,
-    required this.accountStore,
-    required this.onOpenSettings,
-  });
-
-  final StoredAccount? activeAccount;
-  final AccountStore accountStore;
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = SilverTapeTheme.colorsOf(context);
-    final trailing = activeAccount == null
-        ? const SilverTapePill(
-            label: 'Sem conta',
-            tone: SilverTapePillTone.neutral,
-          )
-        : PopupMenuButton<String>(
-            onSelected: accountStore.selectAccount,
-            itemBuilder: (context) => [
-              for (final acc in accountStore.accounts)
-                PopupMenuItem<String>(
-                  value: acc.accountKey,
-                  child: Text('@${acc.handle}'),
-                ),
-            ],
-            child: SilverTapePill(
-              label: '@${activeAccount!.handle}',
-              tone: activeAccount!.needsRelogin
-                  ? SilverTapePillTone.danger
-                  : SilverTapePillTone.accent,
-            ),
-          );
-
-    return Column(
-      children: [
-        SilverTapeHeader(title: 'Digest', trailing: trailing),
-        Expanded(
-          child: activeAccount == null
-              ? SilverTapeEmptyState(
-                  icon: Icons.auto_awesome_outlined,
-                  title: 'Bem-vindo ao SilverTape',
-                  message:
-                      'Adicione uma conta Mastodon ou compatível nos Ajustes para gerar resumos locais do que você segue.',
-                  actionLabel: 'Ir para Ajustes',
-                  onAction: onOpenSettings,
-                )
-              : activeAccount!.needsRelogin
-                  ? SilverTapeEmptyState(
-                      icon: Icons.lock_reset_outlined,
-                      title: 'Sessão expirada (401)',
-                      message:
-                          'A conta @${activeAccount!.handle} precisa autenticar novamente para continuar.',
-                      actionLabel: 'Gerenciar contas',
-                      onAction: onOpenSettings,
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const SilverTapePill(
-                              label: 'On-device · Qwen3-1.7B',
-                              tone: SilverTapePillTone.accent,
-                            ),
-                            FilledButton.icon(
-                              onPressed: null,
-                              icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: const Text('Atualizar'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        SilverTapeCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Conta ativa: @${activeAccount!.handle}',
-                                style: TextStyle(
-                                  color: colors.textPrimary,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'O pipeline de digest e o motor local de sumarização serão conectados nas Fases 4–6.',
-                                style: TextStyle(
-                                  color: colors.textSecondary,
-                                  fontSize: 13,
-                                  height: 1.45,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Resumos gerados localmente no seu dispositivo por IA e podem conter erros. Toque em um item para ler os posts originais.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: colors.textSecondary,
-                            fontSize: 11,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-        ),
-      ],
     );
   }
 }

@@ -7,5 +7,8 @@
 /// MUST NOT depend on any networking libraries (§6.1).
 library;
 
-/// Placeholder version marker for Phase 0 skeleton verification.
-const String summarizationKitVersion = '0.1.0';
+export 'src/digest_pipeline.dart';
+export 'src/map_reduce_summarizer.dart';
+export 'src/output_validator.dart';
+export 'src/prompt_builder.dart';
+export 'src/summarization_engine.dart';

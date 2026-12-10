@@ -10,9 +10,12 @@ import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:silvertape/accounts/account_models.dart';
+import 'package:silvertape/digest/digest_screen.dart';
+import 'package:silvertape/digest/digest_store.dart';
 import 'package:silvertape/following/following_screen.dart';
 import 'package:silvertape/main.dart';
 import 'package:silvertape/theme/silvertape_theme.dart';
+import 'package:summarization_kit/summarization_kit.dart';
 
 void main() {
   testWidgets('renders unified light and dark themes and switches tabs', (
@@ -138,5 +141,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Estúdio Grafite'), findsOneWidget);
     expect(find.text('Marina'), findsNothing);
+  });
+
+  testWidgets('DigestScreen displays summary items and AI disclosure', (
+    tester,
+  ) async {
+    final accountStore = AccountStore(tokenVault: InMemoryTokenVault());
+    await accountStore.addAccount(
+      const StoredAccount(
+        serverHost: 'bolha.one',
+        accountId: '1',
+        handle: 'jeronimo@bolha.one',
+        displayName: 'Jerônimo',
+      ),
+      'tok',
+    );
+
+    final storage = InMemoryDigestStorage();
+    await storage.saveDigestItem(
+      DigestItem(
+        id: 'd1',
+        accountKey: 'bolha.one::1',
+        summaryText: 'Marina compartilhou melhorias de latência no PostgreSQL.',
+        authorLabels: const ['Marina Costa'],
+        statusIds: const ['s1', 's2'],
+        newestPostAt: DateTime.utc(2026, 12, 10, 9, 42),
+        oldestPostAt: DateTime.utc(2026, 12, 10, 9, 14),
+        createdAt: DateTime.utc(2026, 12, 10, 10, 0),
+        engineId: EngineId.mock,
+      ),
+    );
+
+    final controller = DigestController(
+      dataSource: FediverseDigestDataSource(MastodonApiBackend()),
+      storage: storage,
+      engine: MockSummarizationEngine(),
+    );
+    await controller.loadForAccount('bolha.one::1');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SilverTapeTheme.light(),
+        home: Scaffold(
+          body: DigestScreen(
+            accountStore: accountStore,
+            digestController: controller,
+            onRefresh: () async {},
+            onOpenSettings: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Marina Costa'), findsOneWidget);
+    expect(find.text('2 posts'), findsOneWidget);
+    expect(
+      find.text('Marina compartilhou melhorias de latência no PostgreSQL.'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Resumos gerados localmente no seu dispositivo por IA'),
+      findsOneWidget,
+    );
   });
 }

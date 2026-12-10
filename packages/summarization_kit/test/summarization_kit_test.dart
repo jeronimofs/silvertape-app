@@ -3,11 +3,245 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'dart:io';
+
+import 'package:content_kit/content_kit.dart';
+import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 import 'package:test/test.dart';
 
+class _FakeDataSource implements DigestDataSource {
+  _FakeDataSource({
+    required this.following,
+    required this.statusesByAccount,
+  });
+
+  final List<FediverseAccount> following;
+  final Map<String, List<FediverseStatus>> statusesByAccount;
+  final List<String> fetchedAccountIds = [];
+
+  @override
+  Future<List<FediverseAccount>> loadFollowing(AccountContext context) async =>
+      following;
+
+  @override
+  Future<Set<String>> loadMutedAndBlockedIds(
+    AccountContext context,
+    List<String> targetAccountIds,
+  ) async =>
+      const {};
+
+  @override
+  Future<List<FediverseStatus>> fetchAccountStatuses(
+    AccountContext context,
+    String targetAccountId, {
+    String? minId,
+    required DateTime cutoff,
+    required bool includeBoosts,
+    required int maxPosts,
+  }) async {
+    fetchedAccountIds.add(targetAccountId);
+    return statusesByAccount[targetAccountId] ?? const [];
+  }
+}
+
+class _InMemoryDigestStorage implements DigestStorage {
+  final Map<String, String> markers = {};
+  final List<DigestItem> saved = [];
+
+  @override
+  Future<String?> getLastSeenStatusId(
+    String localAccountKey,
+    String followedAccountId,
+  ) async =>
+      markers['$localAccountKey::$followedAccountId'];
+
+  @override
+  Future<void> setLastSeenStatusId(
+    String localAccountKey,
+    String followedAccountId,
+    String statusId,
+    DateTime checkedAt,
+  ) async {
+    markers['$localAccountKey::$followedAccountId'] = statusId;
+  }
+
+  @override
+  Future<void> saveDigestItem(DigestItem item) async => saved.add(item);
+
+  @override
+  Future<List<DigestItem>> loadDigestItems(String localAccountKey) async =>
+      saved.where((i) => i.accountKey == localAccountKey).toList();
+
+  @override
+  Future<void> clearDigestItems(String localAccountKey) async {
+    saved.removeWhere((i) => i.accountKey == localAccountKey);
+  }
+}
+
 void main() {
-  test('package skeleton loads', () {
-    expect(summarizationKitVersion, '0.1.0');
+  late OptOutMatcher matcher;
+
+  setUpAll(() {
+    matcher = OptOutMatcher.fromPatternsJson(
+      File('../../shared/OptOutPatterns.json').readAsStringSync(),
+    );
+  });
+
+  test('never queries opted-out accounts and drops boosts of opted-out authors', () async {
+    final now = DateTime.now().toUtc();
+    const eligible = FediverseAccount(
+      id: '10',
+      username: 'marina',
+      acct: 'marina@bolha.one',
+      displayName: 'Marina',
+      note: '<p>Engenheira de software</p>',
+    );
+    const optedOut = FediverseAccount(
+      id: '20',
+      username: 'grafite',
+      acct: 'grafite@mastodon.art',
+      displayName: 'Grafite',
+      note: '<p>No AI please! #NoAI</p>',
+    );
+
+    final dataSource = _FakeDataSource(
+      following: [eligible, optedOut],
+      statusesByAccount: {
+        '10': [
+          FediverseStatus(
+            id: '101',
+            uri: 'u101',
+            createdAt: now.subtract(const Duration(minutes: 20)),
+            account: eligible,
+            content: '<p>Migramos o banco para NVMe.</p>',
+          ),
+          // Boost of optedOut's post: must be dropped!
+          FediverseStatus(
+            id: '102',
+            uri: 'u102',
+            createdAt: now.subtract(const Duration(minutes: 10)),
+            account: eligible,
+            content: '',
+            reblog: FediverseStatus(
+              id: '202',
+              uri: 'u202',
+              createdAt: now.subtract(const Duration(minutes: 15)),
+              account: optedOut,
+              content: '<p>Secret opted-out artwork post</p>',
+            ),
+          ),
+        ],
+        '20': [
+          FediverseStatus(
+            id: '201',
+            uri: 'u201',
+            createdAt: now.subtract(const Duration(minutes: 5)),
+            account: optedOut,
+            content: '<p>Must never be fetched</p>',
+          ),
+        ],
+      },
+    );
+
+    final engine = MockSummarizationEngine();
+    final storage = _InMemoryDigestStorage();
+    final pipeline = DigestPipeline(
+      dataSource: dataSource,
+      storage: storage,
+      optOutMatcher: matcher,
+      engine: engine,
+    );
+
+    final ctx = AccountContext(
+      serverBaseUrl: Uri.parse('https://bolha.one'),
+      accountId: '1',
+      accessToken: 'tok',
+    );
+
+    final result = await pipeline.run(
+      ctx,
+      config: const DigestPipelineConfig(includeBoosts: true),
+    );
+
+    expect(dataSource.fetchedAccountIds, ['10']);
+    expect(result.followedCount, 2);
+    expect(result.eligibleCount, 1);
+    expect(result.excludedCount, 1);
+    expect(result.items.length, 1);
+    expect(engine.unloaded, isTrue);
+
+    final allPrompts = engine.recordedRequests.map((r) => r.userPrompt).join('\n');
+    expect(allPrompts, isNot(contains('Must never be fetched')));
+    expect(allPrompts, isNot(contains('Secret opted-out artwork post')));
+    expect(allPrompts, contains('Migramos o banco para NVMe.'));
+    expect(storage.markers['${ctx.accountKey}::10'], '101');
+  });
+
+  test('PromptBuilder hides spoiler body by default and OutputValidator strips <think>', () {
+    const pb = PromptBuilder();
+    const author = FediverseAccount(
+      id: '1',
+      username: 'rafa',
+      acct: 'rafa@ursal.zone',
+      displayName: 'Rafael',
+      note: '<p>Oi</p>',
+    );
+    final status = FediverseStatus(
+      id: '1',
+      uri: 'u1',
+      createdAt: DateTime.utc(2026, 12, 10, 22, 0),
+      account: author,
+      spoilerText: 'Spoilers de Severance',
+      content: '<p>Texto secreto do spoiler</p>',
+    );
+
+    final userPrompt = pb.buildUserPrompt([status]);
+    expect(userPrompt, contains('Content warning: Spoilers de Severance'));
+    expect(userPrompt, isNot(contains('Texto secreto do spoiler')));
+
+    const validator = OutputValidator();
+    final cleaned = validator.validate(
+      '<think>internal reasoning</think>\nResumo limpo.',
+      userPrompt,
+    );
+    expect(cleaned, 'Resumo limpo.');
+    expect(validator.validate('   ', userPrompt), isNull);
+  });
+
+  test('MapReduceSummarizer splits oversized clusters across chunks', () async {
+    final engine = MockSummarizationEngine(contextTokenBudget: 90);
+    const author = FediverseAccount(
+      id: '1',
+      username: 'alice',
+      acct: 'alice@example.social',
+      displayName: 'Alice',
+      note: '<p>Bio</p>',
+    );
+
+    final statuses = List.generate(
+      4,
+      (i) => FediverseStatus(
+        id: '${i + 1}',
+        uri: 'u$i',
+        createdAt: DateTime.utc(2026, 12, 10, 9, i),
+        account: author,
+        content: '<p>Post $i com texto suficiente para ultrapassar o orçamento pequeno de tokens do teste.</p>',
+      ),
+    );
+
+    final cluster = DigestCluster(
+      id: 'c1',
+      kind: ClusterKind.authorBundle,
+      statuses: statuses,
+      newestAt: statuses.last.createdAt,
+    );
+
+    final summary = await const MapReduceSummarizer().summarizeCluster(
+      engine,
+      cluster,
+    );
+    expect(summary, isNotEmpty);
+    expect(engine.recordedRequests.length, greaterThan(1));
   });
 }

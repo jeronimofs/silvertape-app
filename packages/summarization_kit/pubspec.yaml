@@ -9,6 +9,8 @@ environment:
 dependencies:
   content_kit:
     path: ../content_kit
+  fediverse_kit:
+    path: ../fediverse_kit
   meta: ^1.15.0
 
 dev_dependencies:
