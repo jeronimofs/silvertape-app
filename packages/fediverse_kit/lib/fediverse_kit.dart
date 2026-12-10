@@ -6,5 +6,10 @@
 /// Pure Dart fediverse client abstraction and Mastodon REST API backend.
 library;
 
-/// Placeholder version marker for Phase 0 skeleton verification.
-const String fediverseKitVersion = '0.1.0';
+export 'src/fediverse_backend.dart';
+export 'src/fediverse_models.dart';
+export 'src/instance_normalizer.dart';
+export 'src/link_header_parser.dart';
+export 'src/mastodon_api_backend.dart';
+export 'src/pkce_helper.dart';
+export 'src/rate_limiter.dart';
