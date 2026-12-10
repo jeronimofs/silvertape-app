@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  dart-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Verify summarization_kit has no networking dependencies
+        run: |
+          if grep -rnE "package:(http|dio)|dart:io.*HttpClient|HttpClient" packages/summarization_kit/; then
+            echo "ERROR: summarization_kit must not depend on networking libraries (§6.1)"
+            exit 1
+          fi
+
+      - name: Analyze & test fediverse_kit
+        working-directory: packages/fediverse_kit
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Analyze & test content_kit
+        working-directory: packages/content_kit
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
+      - name: Analyze & test summarization_kit
+        working-directory: packages/summarization_kit
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test

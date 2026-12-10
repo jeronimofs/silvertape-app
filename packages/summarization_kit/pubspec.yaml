@@ -1,0 +1,16 @@
+name: summarization_kit
+description: On-device summarization engine abstraction, selector, pipeline, and mock/FFI/OS bridges. No networking dependencies.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  content_kit:
+    path: ../content_kit
+  meta: ^1.15.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

@@ -1,0 +1,29 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# macOS / iOS
+.DS_Store
+ios/Pods/
+ios/.symlinks/
+macos/Pods/
+macos/.symlinks/
+*.xcworkspace/xcshareddata/
+xcuserdata/
+
+# Android
+android/.gradle/
+android/local.properties
+android/app/build/
+
+# Native build artifacts
+native/build/
+*.gguf

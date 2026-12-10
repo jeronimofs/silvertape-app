@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "defaultBaseModel": "Qwen/Qwen3-1.7B",
+  "alternativeBaseModel": "Qwen/Qwen2.5-1.5B-Instruct",
+  "license": "Apache-2.0",
+  "contextTokenLimit": 4096,
+  "reservedPromptAndOutputTokens": 700,
+  "generation": {
+    "temperature": 0.3,
+    "maxTokens": 160,
+    "seed": 42
+  },
+  "runtime": {
+    "engine": "llama.cpp",
+    "format": "GGUF",
+    "defaultQuantization": "Q4_K_M",
+    "pinnedRepo": "PENDING_FASE_5",
+    "pinnedRevision": "PENDING_FASE_5",
+    "sha256": "PENDING_FASE_5"
+  }
+}
