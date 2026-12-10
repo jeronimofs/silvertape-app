@@ -3,9 +3,13 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'package:content_kit/content_kit.dart';
+import 'package:fediverse_kit/fediverse_kit.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import '../accounts/account_models.dart';
+import '../following/following_screen.dart';
 import '../theme/silvertape_theme.dart';
 import '../widgets/silvertape_ui.dart';
 
@@ -32,11 +36,15 @@ class SilverTapeShell extends StatefulWidget {
     required this.accountStore,
     required this.themeMode,
     required this.onThemeModeChanged,
+    this.followedAccounts = const [],
+    this.optOutMatcher,
   });
 
   final AccountStore accountStore;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final List<FediverseAccount> followedAccounts;
+  final OptOutMatcher? optOutMatcher;
 
   @override
   State<SilverTapeShell> createState() => _SilverTapeShellState();
@@ -44,6 +52,31 @@ class SilverTapeShell extends StatefulWidget {
 
 class _SilverTapeShellState extends State<SilverTapeShell> {
   SilverTapeDestination _current = SilverTapeDestination.digest;
+  OptOutMatcher? _loadedMatcher;
+  final Set<String> _manualExcludedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.optOutMatcher != null) {
+      _loadedMatcher = widget.optOutMatcher;
+    } else {
+      _loadPatterns();
+    }
+  }
+
+  Future<void> _loadPatterns() async {
+    try {
+      final jsonStr = await rootBundle.loadString('shared/OptOutPatterns.json');
+      if (mounted) {
+        setState(() {
+          _loadedMatcher = OptOutMatcher.fromPatternsJson(jsonStr);
+        });
+      }
+    } catch (_) {
+      // Keeps matcher null until loaded; fails closed if needed.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -106,19 +139,15 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
           onOpenSettings: () =>
               setState(() => _current = SilverTapeDestination.settings),
         ),
-      SilverTapeDestination.following => Column(
-          children: [
-            const SilverTapeHeader(title: 'Seguindo'),
-            Expanded(
-              child: SilverTapeEmptyState(
-                icon: Icons.block_outlined,
-                title: 'Lista vermelha de opt-out',
-                message: active == null
-                    ? 'Conecte uma conta do fediverso para avaliar perfis e listar contas excluídas de IA.'
-                    : 'A avaliação de opt-outs e a lista vermelha serão habilitadas na Fase 3.',
-              ),
-            ),
-          ],
+      SilverTapeDestination.following => FollowingScreen(
+          accounts: widget.followedAccounts,
+          matcher: _loadedMatcher ?? OptOutMatcher(rules: const []),
+          manualExcludedIds: _manualExcludedIds,
+          onToggleManualExclude: (id) => setState(() {
+            if (!_manualExcludedIds.remove(id)) {
+              _manualExcludedIds.add(id);
+            }
+          }),
         ),
       SilverTapeDestination.explore => const Column(
           children: [

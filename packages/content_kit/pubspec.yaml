@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   characters: ^1.3.0
+  fediverse_kit:
+    path: ../fediverse_kit
   meta: ^1.15.0
 
 dev_dependencies:

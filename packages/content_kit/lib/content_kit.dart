@@ -6,5 +6,8 @@
 /// Pure Dart content processing, AI opt-out detection, clustering, and thread splitting.
 library;
 
-/// Placeholder version marker for Phase 0 skeleton verification.
-const String contentKitVersion = '0.1.0';
+export 'src/cluster_builder.dart';
+export 'src/html_content_converter.dart';
+export 'src/opt_out_matcher.dart';
+export 'src/thread_splitter.dart';
+export 'src/token_budget.dart';

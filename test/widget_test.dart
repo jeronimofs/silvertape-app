@@ -3,9 +3,14 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
+
+import 'package:content_kit/content_kit.dart';
+import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:silvertape/accounts/account_models.dart';
+import 'package:silvertape/following/following_screen.dart';
 import 'package:silvertape/main.dart';
 import 'package:silvertape/theme/silvertape_theme.dart';
 
@@ -86,5 +91,52 @@ void main() {
     await store.removeAccount(acc1.accountKey);
     expect(await vault.readToken(acc1.accountKey), isNull);
     expect(store.activeAccount?.accountKey, acc2.accountKey);
+  });
+
+  testWidgets('FollowingScreen highlights opted-out accounts in red with block icon', (
+    tester,
+  ) async {
+    final matcher = OptOutMatcher.fromPatternsJson(
+      File('shared/OptOutPatterns.json').readAsStringSync(),
+    );
+    const accounts = [
+      FediverseAccount(
+        id: '1',
+        username: 'marina',
+        acct: 'marina@bolha.one',
+        displayName: 'Marina',
+        note: '<p>Dev</p>',
+      ),
+      FediverseAccount(
+        id: '2',
+        username: 'grafite',
+        acct: 'grafite@mastodon.art',
+        displayName: 'Estúdio Grafite',
+        note: '<p>Ilustração #NoAI</p>',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SilverTapeTheme.light(),
+        home: Scaffold(
+          body: FollowingScreen(accounts: accounts, matcher: matcher),
+        ),
+      ),
+    );
+
+    expect(find.text('Seguindo (2)'), findsOneWidget);
+    expect(find.text('1 excluídos'), findsOneWidget);
+    expect(find.text('Opt-out IA'), findsOneWidget);
+    expect(find.byIcon(Icons.block_outlined), findsWidgets);
+
+    final optedOutName = tester.widget<Text>(find.text('Estúdio Grafite'));
+    expect(optedOutName.style?.color, SilverTapeColors.light.danger);
+
+    // Filter to "Não resumidos" only.
+    await tester.tap(find.text('Não resumidos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Estúdio Grafite'), findsOneWidget);
+    expect(find.text('Marina'), findsNothing);
   });
 }
