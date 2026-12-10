@@ -5,7 +5,7 @@
 
 /// On-device summarization engine interfaces, pipeline, and runtime selectors.
 /// MUST NOT depend on any networking libraries (§6.1).
-library summarization_kit;
+library;
 
 /// Placeholder version marker for Phase 0 skeleton verification.
 const String summarizationKitVersion = '0.1.0';

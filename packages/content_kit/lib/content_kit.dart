@@ -4,7 +4,7 @@
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
 /// Pure Dart content processing, AI opt-out detection, clustering, and thread splitting.
-library content_kit;
+library;
 
 /// Placeholder version marker for Phase 0 skeleton verification.
 const String contentKitVersion = '0.1.0';
