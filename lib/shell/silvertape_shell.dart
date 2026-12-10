@@ -82,9 +82,13 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
           storage: InMemoryDigestStorage(),
           engine: MockSummarizationEngine(),
         );
+    final home = Platform.environment['HOME'];
+    final baseDir = (home != null && home.isNotEmpty && (Platform.isIOS || Platform.isMacOS))
+        ? '$home/Library/Application Support/silvertape_models'
+        : '${Directory.systemTemp.path}/silvertape_models';
     _modelStore = widget.modelStore ??
         ModelStore(
-          storageDirectory: Directory('${Directory.systemTemp.path}/silvertape_models'),
+          storageDirectory: Directory(baseDir),
         );
     _modelStore.refreshStatus();
     if (widget.optOutMatcher != null) {
@@ -672,7 +676,7 @@ class _SettingsView extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${modelStore.entry.license} • ~1,18 GB • llama.cpp',
+                                    '${modelStore.entry.license} • ~1,11 GB • llama.cpp',
                                     style: TextStyle(
                                       color: colors.textSecondary,
                                       fontSize: 11,
@@ -750,7 +754,7 @@ class _SettingsView extends StatelessWidget {
                           FilledButton.icon(
                             onPressed: () => modelStore.downloadModel(),
                             icon: const Icon(Icons.download_rounded, size: 16),
-                            label: const Text('Baixar modelo (~1,18 GB)'),
+                            label: const Text('Baixar modelo (~1,11 GB)'),
                           ),
                         ],
                       ],

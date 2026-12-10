@@ -31,14 +31,15 @@ class ModelCatalogEntry {
 
   /// Default Qwen3-1.7B 4-bit GGUF entry (§3.3).
   static final ModelCatalogEntry qwen3_1_7b = ModelCatalogEntry(
-    id: 'Qwen/Qwen3-1.7B',
+    id: 'unsloth/Qwen3-1.7B-GGUF',
     displayName: 'Qwen3-1.7B (Q4_K_M GGUF)',
-    filename: 'qwen3-1.7b-q4_k_m.gguf',
+    filename: 'Qwen3-1.7B-Q4_K_M.gguf',
     downloadUrl: Uri.parse(
-      'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/qwen3-1.7b-q4_k_m.gguf',
+      'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf',
     ),
-    expectedBytes: 1180000000,
-    expectedSha256: 'PENDING_PINNED_SHA256',
+    expectedBytes: 1107409472,
+    expectedSha256:
+        'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897',
     license: 'Apache-2.0',
   );
 }

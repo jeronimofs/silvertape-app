@@ -14,8 +14,10 @@
     "engine": "llama.cpp",
     "format": "GGUF",
     "defaultQuantization": "Q4_K_M",
-    "pinnedRepo": "PENDING_FASE_5",
-    "pinnedRevision": "PENDING_FASE_5",
-    "sha256": "PENDING_FASE_5"
+    "pinnedRepo": "unsloth/Qwen3-1.7B-GGUF",
+    "pinnedRevision": "d7f544eead698dbd1f15126ef60b45a1e1933222",
+    "filename": "Qwen3-1.7B-Q4_K_M.gguf",
+    "expectedBytes": 1107409472,
+    "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
   }
 }
