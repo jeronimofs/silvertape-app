@@ -228,8 +228,10 @@ abstract interface class SummarizationEngine {
 
 ### 6.3 `llama.cpp` (or equivalent) + Qwen engine (primary cross-platform path)
 - Runtime: **`llama.cpp`** (MIT) — or an equivalent permissive local runtime if benchmarks justify it — compiled from a pinned commit as a native shared library (`libsilvertape_llm`) and called from Dart via `dart:ffi` inside a dedicated **Dart `Isolate`** (never blocking the UI isolate).
-  - Mobile (`arm64`): NEON / dotprod / i8mm runtime feature detection; optional Metal (iOS/macOS) or Vulkan (Android/Linux/Windows) GPU backends if stable and faster (document in `docs/DECISIONS.md`).
-  - Desktop (`arm64` / `x86_64`): Metal on macOS, AVX2/NEON + optional Vulkan on Windows/Linux.
+  - **GPU & CPU backend strategy per platform** (with automatic, crash-free fallback to CPU when a GPU backend is unavailable or unstable):
+    - **Apple (iOS / iPadOS / macOS Apple Silicon):** **Metal** GPU acceleration enabled (`n_gpu_layers` offloading layers to unified memory), with CPU fallback on Intel Macs.
+    - **Windows & Linux:** **Vulkan** GPU backend (covering NVIDIA, AMD, and Intel GPUs in one binary without large vendor SDKs), with AVX2/NEON CPU fallback.
+    - **Android & ChromeOS (`arm64-v8a` / `x86_64`):** **CPU Arm64 (`NEON` / `dotprod` / `i8mm` runtime feature detection)** as the reliable baseline, plus optional **Vulkan** GPU offload gated by runtime capability checks and device/driver stability, falling back to CPU automatically on driver errors or thermal/memory pressure. Document verified devices and decisions in `docs/DECISIONS.md`.
 - Model: **Qwen3-1.7B, 4-bit GGUF** (§3.3). Fall back to **Qwen2.5-1.5B-Instruct, 4-bit GGUF** if Qwen3 misbehaves. Keep the model identifier + pinned revision + SHA-256 in a single `ModelCatalog` file.
 - Qwen3 has a "thinking" mode. **Disable it** (use the chat template's non-thinking switch / `/no_think`) so output is a clean summary; strip any `<think>…</think>` blocks defensively.
 - Generation settings: low temperature (≈0.2–0.4), `maxTokens` ≈ 160 per cluster, repetition penalty, fixed seed.

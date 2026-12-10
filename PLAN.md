@@ -108,7 +108,10 @@ silvertape-app/
 
 ### Fase 5 — Motor `llama.cpp` + Qwen & `ModelStore`
 - **Entregáveis:**
-  - Build nativo da biblioteca `libsilvertape_llm` a partir de commit pinado do `llama.cpp` (Android NDK com alinhamento de página 16 KB, Apple XCFramework com Metal, Windows/Linux CMake).
+  - Build nativo da biblioteca `libsilvertape_llm` a partir de commit pinado do `llama.cpp`, com estratégia de GPU por plataforma e fallback automático para CPU:
+    - **Apple (iOS/iPadOS/macOS Apple Silicon):** backend **Metal** habilitado (memória unificada), com fallback para CPU em Macs Intel.
+    - **Windows e Linux:** backend **Vulkan** (NVIDIA, AMD e Intel em um único binário), com fallback para CPU (`AVX2`/`NEON`).
+    - **Android / ChromeOS:** Android NDK com alinhamento de página 16 KB, baseline confiável em **CPU Arm64 (`NEON`/`dotprod`/`i8mm`)** e aceleração **Vulkan** opcional condicionada a checagem de capacidade/estabilidade do driver, com fallback automático para CPU.
   - Binding `dart:ffi` executando em um **`Isolate` dedicado** (sem travar a UI).
   - Suporte a `Qwen3-1.7B` 4-bit GGUF (`/no_think` + remoção defensiva de `<think>…</think>`), `n_ctx = 4096`, `mmap`, descarregamento automático ao finalizar, em `onTrimMemory`/`didReceiveMemoryWarning` e ao ir para segundo plano.
   - `ModelStore` no app (fora de `summarization_kit`) com download HTTPS resumível (`Range`), aviso de tamanho e rede tarifada, verificação estrita de **SHA-256**, armazenamento fora de backup e opção de remover modelo em Ajustes.
