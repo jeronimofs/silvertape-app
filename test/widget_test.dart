@@ -196,7 +196,8 @@ void main() {
     final controller = DigestController(
       dataSource: FediverseDigestDataSource(MastodonApiBackend()),
       storage: storage,
-      engine: MockSummarizationEngine(),
+      selectEngine: () async =>
+          EngineSelection(engine: MockSummarizationEngine()),
     );
     await controller.loadForAccount('bolha.one::1');
 
@@ -391,7 +392,7 @@ void main() {
       ),
     );
     expect(find.textContaining('Data Not Collected'), findsOneWidget);
-    expect(find.text('llama.cpp (tag b4856)'), findsOneWidget);
+    expect(find.text('llama.cpp (tag b5092)'), findsOneWidget);
 
     expect(const AppStrings(isPortuguese: false).followingTab, 'Following');
     expect(const AppStrings(isPortuguese: true).followingTab, 'Seguindo');

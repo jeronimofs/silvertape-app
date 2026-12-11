@@ -86,8 +86,7 @@ class DigestScreen extends StatelessWidget {
                             padding: const EdgeInsets.all(16),
                             children: [
                               _TopActionRow(
-                                engineName:
-                                    digestController.engine.displayName,
+                                engineName: digestController.engineLabel,
                                 isRunning: digestController.isRunning,
                                 onRefresh: onRefresh,
                               ),

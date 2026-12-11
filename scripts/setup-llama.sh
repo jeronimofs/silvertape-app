@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Pinned llama.cpp release tag (MIT)
-LLAMA_TAG="b4856"
+LLAMA_TAG="b5092"
 TARGET_DIR="$(cd "$(dirname "$0")/.." && pwd)/native/llama_cpp/llama.cpp"
 
 if [ -d "$TARGET_DIR/.git" ]; then

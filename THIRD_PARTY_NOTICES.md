@@ -13,6 +13,6 @@ Every shipped dependency and model weight used by SilverTape must be listed here
 - **meta** (`^1.15.0`) — BSD-3-Clause — <https://pub.dev/packages/meta>
 
 ## Native Runtimes
-- **llama.cpp** (pinned tag `b4856`) — MIT — <https://github.com/ggml-org/llama.cpp>
+- **llama.cpp** (pinned tag `b5092`) — MIT — <https://github.com/ggml-org/llama.cpp>
 
 *(Full license texts and model notices are collected as remaining phases add dependencies and pinned model revisions.)*

@@ -99,7 +99,9 @@ int32_t st_llm_generate(
     return -3;
   }
 
-  llama_memory_clear(llama_get_memory(handle->ctx), true);
+  // Each summary starts from an empty KV cache, so previous prompts cannot leak into
+  // the next one. The pinned llama.cpp (b5092) exposes this as llama_kv_self_clear.
+  llama_kv_self_clear(handle->ctx);
 
   llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
   if (llama_decode(handle->ctx, batch) != 0) {

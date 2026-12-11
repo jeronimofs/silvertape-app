@@ -18,6 +18,7 @@ import '../digest/digest_screen.dart';
 import '../digest/digest_store.dart';
 import '../explore/explore_screen.dart';
 import '../following/following_screen.dart';
+import '../llm/platform_os_llm_bridge.dart';
 import '../model/model_store.dart';
 import '../settings/acknowledgements_screen.dart';
 import '../theme/silvertape_theme.dart';
@@ -76,6 +77,9 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   AccountContext? _activeContext;
   EnginePreference _enginePreference = EnginePreference.auto;
   final Set<String> _manualExcludedIds = {};
+  final EngineSelector _engineSelector = const EngineSelector();
+  final PlatformOsLlmBridge _osBridge = PlatformOsLlmBridge();
+  LlamaCppSummarizationEngine? _llamaEngine;
 
   @override
   void initState() {
@@ -86,7 +90,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
         DigestController(
           dataSource: FediverseDigestDataSource(MastodonApiBackend()),
           storage: InMemoryDigestStorage(),
-          engine: MockSummarizationEngine(),
+          selectEngine: _selectEngine,
         );
     final home = Platform.environment['HOME'];
     final baseDir = (home != null && home.isNotEmpty && (Platform.isIOS || Platform.isMacOS))
@@ -107,7 +111,26 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   @override
   void dispose() {
     widget.accountStore.removeListener(_syncActiveContext);
+    // Frees the ~1.1 GB model held by the llama.cpp worker isolate.
+    _llamaEngine?.unload();
     super.dispose();
+  }
+
+  /// Picks the engine for the next digest run, honoring the Ajustes preference.
+  /// Reads the preference and model status at call time, so changes apply without restarting.
+  Future<EngineSelection> _selectEngine() {
+    final llama = _llamaEngine ??= LlamaCppSummarizationEngine(
+      config: LlamaCppConfig(modelPath: _modelStore.modelFile.path),
+    );
+    return _engineSelector.select(
+      // Physical RAM is not exposed to Dart yet, so the 6 GB gate is skipped here.
+      physicalMemoryBytes: null,
+      preference: _enginePreference,
+      languageTag: 'pt-BR',
+      osBridge: _osBridge,
+      llamaModelReady: _modelStore.status == ModelDownloadStatus.ready,
+      llamaEngine: llama,
+    );
   }
 
   Future<void> _syncActiveContext() async {

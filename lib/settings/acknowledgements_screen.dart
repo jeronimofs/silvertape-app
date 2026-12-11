@@ -24,7 +24,7 @@ class AcknowledgementsScreen extends StatelessWidget {
       detail: 'https://flutter.dev',
     ),
     (
-      name: 'llama.cpp (tag b4856)',
+      name: 'llama.cpp (tag b5092)',
       license: 'MIT',
       detail: 'https://github.com/ggml-org/llama.cpp',
     ),

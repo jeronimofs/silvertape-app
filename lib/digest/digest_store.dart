@@ -144,23 +144,30 @@ class DigestController extends ChangeNotifier {
   DigestController({
     required this.dataSource,
     required this.storage,
-    required this.engine,
+    required this.selectEngine,
   });
 
   final DigestDataSource dataSource;
   final DigestStorage storage;
-  final SummarizationEngine engine;
+
+  // Chosen at each run instead of fixed at construction: the best engine depends
+  // on the current preference and on whether the model has finished downloading.
+  final Future<EngineSelection> Function() selectEngine;
 
   bool _isRunning = false;
   DigestRunProgress? _progress;
   String? _errorMessage;
   List<DigestItem> _items = const [];
   DigestCancellationToken? _cancellation;
+  String? _engineLabel;
 
   bool get isRunning => _isRunning;
   DigestRunProgress? get progress => _progress;
   String? get errorMessage => _errorMessage;
   List<DigestItem> get items => _items;
+
+  /// Name of the engine used by the last selection, or a neutral label before any run.
+  String get engineLabel => _engineLabel ?? 'Modelo local';
 
   Future<void> loadForAccount(String accountKey) async {
     _items = await storage.loadDigestItems(accountKey);
@@ -182,6 +189,17 @@ class DigestController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Without a real engine there is nothing to summarize: report why instead of
+      // producing placeholder text.
+      final selection = await selectEngine();
+      final engine = selection.engine;
+      _engineLabel = engine?.displayName;
+      if (engine == null) {
+        _errorMessage = selection.unavailableReason ??
+            'Nenhum modelo local disponível para gerar resumos.';
+        return;
+      }
+
       final pipeline = DigestPipeline(
         dataSource: dataSource,
         storage: storage,

@@ -481,6 +481,7 @@ silvertape-app/
 
 ### Build for personal use (document this in `BUILDING.md`)
 1. Install the current stable Flutter SDK, plus platform toolchains for your target OS (Xcode for iOS/iPadOS/macOS; Android SDK + NDK/CMake for Android; Visual Studio C++ toolchain for Windows; clang/cmake/GTK dev libs for Linux); `git submodule update --init` (`llama.cpp`).
+   - **iOS:** before the first iOS build, run `native/llama_cpp/build-ios.sh` (needs CMake 3.28+). It builds `ios/Frameworks/libsilvertape_llm.a`, which the Runner links so the llama.cpp fallback works on iPhone without Apple Intelligence. Rerun it after updating `llama.cpp`.
 2. Set your own bundle identifier / `applicationId` and signing config for mobile store/device builds; debug builds work without store signing.
 3. Run on a physical device or desktop host (`flutter run`). Note: `llama.cpp` should be tested on physical devices rather than mobile emulators/simulators.
 4. On first use of the fallback engine, approve the Qwen model download.
