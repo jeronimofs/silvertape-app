@@ -125,7 +125,7 @@ class DigestScreen extends StatelessWidget {
                                   actionLabel: 'Atualizar agora',
                                   onAction: onRefresh,
                                 )
-                              else if (digestController.authorCards.isNotEmpty)
+                              else if (digestController.authorCards.isNotEmpty) ...[
                                 for (final card
                                     in digestController.authorCards) ...[
                                   _DigestAuthorCardWidget(
@@ -133,8 +133,22 @@ class DigestScreen extends StatelessWidget {
                                     onOpenEntry: onOpenEntry,
                                   ),
                                   const SizedBox(height: 10),
-                                ]
-                              else
+                                ],
+                                if (digestController.hasMoreHistory) ...[
+                                  const SizedBox(height: 4),
+                                  OutlinedButton.icon(
+                                    onPressed: digestController.isRunning
+                                        ? null
+                                        : digestController.loadMore24h,
+                                    icon: const Icon(
+                                      Icons.history_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Carregar mais 24 horas'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                              ] else
                                 for (final item in digestController.items) ...[
                                   _DigestItemCard(
                                     item: item,
@@ -353,8 +367,11 @@ class _DigestTootRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = SilverTapeTheme.colorsOf(context);
     final local = entry.createdAt.toLocal();
+    final dd = local.day.toString().padLeft(2, '0');
+    final mo = local.month.toString().padLeft(2, '0');
     final hh = local.hour.toString().padLeft(2, '0');
     final mm = local.minute.toString().padLeft(2, '0');
+    final timestamp = '$dd/$mo $hh:$mm';
 
     return InkWell(
       onTap: onTap,
@@ -369,7 +386,7 @@ class _DigestTootRow extends StatelessWidget {
                   ? Row(
                       children: [
                         Text(
-                          '$hh:$mm: Resumindo',
+                          '$timestamp: Resumindo',
                           style: TextStyle(
                             color: colors.textSecondary,
                             fontSize: 13.5,
@@ -388,7 +405,7 @@ class _DigestTootRow extends StatelessWidget {
                       ],
                     )
                   : Text(
-                      '$hh:$mm: ${entry.subject ?? ''}',
+                      '$timestamp: ${entry.subject ?? ''}',
                       style: TextStyle(
                         color: colors.textPrimary,
                         fontSize: 13.5,

@@ -8,6 +8,18 @@ import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
+class HomeTimelineWindow {
+  const HomeTimelineWindow({
+    required this.statuses,
+    required this.hasMore,
+    this.oldestSeenId,
+  });
+
+  final List<FediverseStatus> statuses;
+  final bool hasMore;
+  final String? oldestSeenId;
+}
+
 /// App-layer [DigestDataSource] backed by [FediverseBackend].
 class FediverseDigestDataSource implements DigestDataSource {
   const FediverseDigestDataSource(this.backend);
@@ -58,20 +70,28 @@ class FediverseDigestDataSource implements DigestDataSource {
     return excluded;
   }
 
-  Future<List<FediverseStatus>> fetchHomeTimeline24h(
+  Future<HomeTimelineWindow> fetchHomeTimelineWindow(
     AccountContext context, {
     required DateTime cutoff,
+    String? maxId,
     int maxPosts = 400,
   }) async {
     final collected = <FediverseStatus>[];
     Uri? nextUrl;
+    var currentMaxId = maxId;
+    var hasMore = false;
+    String? oldestSeenId;
 
     while (collected.length < maxPosts) {
       final page = await backend.fetchHomeTimeline(
         context,
         pageUrl: nextUrl,
+        maxId: nextUrl == null ? currentMaxId : null,
       );
-      if (page.items.isEmpty) break;
+      if (page.items.isEmpty) {
+        hasMore = false;
+        break;
+      }
 
       var hitCutoff = false;
       for (final status in page.items) {
@@ -79,15 +99,29 @@ class FediverseDigestDataSource implements DigestDataSource {
           hitCutoff = true;
           break;
         }
+        oldestSeenId = status.id;
         collected.add(status);
         if (collected.length >= maxPosts) break;
       }
 
-      if (hitCutoff || page.links.next == null) break;
+      if (hitCutoff) {
+        hasMore = true;
+        break;
+      }
+      if (page.links.next == null) {
+        hasMore = false;
+        break;
+      }
+      hasMore = true;
       nextUrl = page.links.next;
+      currentMaxId = null;
     }
 
-    return collected;
+    return HomeTimelineWindow(
+      statuses: collected,
+      hasMore: hasMore,
+      oldestSeenId: oldestSeenId,
+    );
   }
 
   @override
@@ -231,15 +265,24 @@ class DigestController extends ChangeNotifier {
   final Future<EngineSelection> Function() selectEngine;
 
   bool _isRunning = false;
+  bool _hasMoreHistory = false;
   DigestRunProgress? _progress;
   String? _errorMessage;
   List<DigestItem> _items = const [];
   List<DigestAuthorCard> _authorCards = [];
+  final Map<String, DigestAuthorCard> _cardsByAccountId = {};
+  final Set<String> _seenStatusIds = {};
   final Map<String, bool> _optOutCache = {};
+  DateTime? _currentCutoff;
+  String? _oldestTimelineStatusId;
+  AccountContext? _lastContext;
+  OptOutMatcher? _lastMatcher;
+  Set<String> _lastManualExcludedIds = const {};
   DigestCancellationToken? _cancellation;
   String? _engineLabel;
 
   bool get isRunning => _isRunning;
+  bool get hasMoreHistory => _hasMoreHistory;
   DigestRunProgress? get progress => _progress;
   String? get errorMessage => _errorMessage;
   List<DigestItem> get items => _items;
@@ -281,12 +324,62 @@ class DigestController extends ChangeNotifier {
     DigestPipelineConfig config = const DigestPipelineConfig(),
   }) async {
     if (_isRunning) return;
-    _isRunning = true;
-    _errorMessage = null;
     _authorCards = [];
-    _progress = const DigestRunProgress(
+    _cardsByAccountId.clear();
+    _seenStatusIds.clear();
+    _oldestTimelineStatusId = null;
+    _hasMoreHistory = false;
+    _currentCutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+    _lastContext = context;
+    _lastMatcher = matcher;
+    _lastManualExcludedIds = manualExcludedIds;
+
+    await _runWindow(
+      context: context,
+      matcher: matcher,
+      manualExcludedIds: manualExcludedIds,
+      cutoff: _currentCutoff!,
+      maxId: null,
       stageLabel: 'Buscando feed das últimas 24h…',
     );
+  }
+
+  /// Loads the previous 24-hour window and integrates new posts into existing cards.
+  Future<void> loadMore24h() async {
+    final context = _lastContext;
+    final matcher = _lastMatcher;
+    final previousCutoff = _currentCutoff;
+    if (_isRunning ||
+        context == null ||
+        matcher == null ||
+        previousCutoff == null) {
+      return;
+    }
+
+    final nextCutoff = previousCutoff.subtract(const Duration(hours: 24));
+    _currentCutoff = nextCutoff;
+
+    await _runWindow(
+      context: context,
+      matcher: matcher,
+      manualExcludedIds: _lastManualExcludedIds,
+      cutoff: nextCutoff,
+      maxId: _oldestTimelineStatusId,
+      stageLabel: 'Carregando mais 24h…',
+    );
+  }
+
+  Future<void> _runWindow({
+    required AccountContext context,
+    required OptOutMatcher matcher,
+    required Set<String> manualExcludedIds,
+    required DateTime cutoff,
+    required String? maxId,
+    required String stageLabel,
+  }) async {
+    _isRunning = true;
+    _errorMessage = null;
+    _progress = DigestRunProgress(stageLabel: stageLabel);
     final token = DigestCancellationToken();
     _cancellation = token;
     notifyListeners();
@@ -296,21 +389,30 @@ class DigestController extends ChangeNotifier {
       final engine = selection.engine;
       _engineLabel = engine?.displayName;
 
-      final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
-      final List<FediverseStatus> timeline;
+      final HomeTimelineWindow window;
       if (dataSource is FediverseDigestDataSource) {
-        timeline = await (dataSource as FediverseDigestDataSource)
-            .fetchHomeTimeline24h(context, cutoff: cutoff);
+        window = await (dataSource as FediverseDigestDataSource)
+            .fetchHomeTimelineWindow(
+          context,
+          cutoff: cutoff,
+          maxId: maxId,
+        );
       } else {
-        timeline = const [];
+        window = const HomeTimelineWindow(statuses: [], hasMore: false);
       }
 
       if (token.isCancelled) return;
 
-      final cardsByAccountId = <String, DigestAuthorCard>{};
-      final allEntries = <DigestTootEntry>[];
+      _hasMoreHistory = window.hasMore;
+      if (window.oldestSeenId != null) {
+        _oldestTimelineStatusId = window.oldestSeenId;
+      }
 
-      for (final status in timeline) {
+      final newEntries = <DigestTootEntry>[];
+
+      for (final status in window.statuses) {
+        if (!_seenStatusIds.add(status.id)) continue;
+
         // 3a. Discard replies to another toot.
         if (status.inReplyToId != null) continue;
 
@@ -338,8 +440,8 @@ class DigestController extends ChangeNotifier {
         final combinedText = combinedParts.join('\n').trim();
         if (combinedText.isEmpty) continue;
 
-        // 3d / 4. First appearance in reverse-chronological feed keeps newest authors on top.
-        final card = cardsByAccountId.putIfAbsent(status.account.id, () {
+        // 3d / 4. First appearance keeps newest authors on top; older windows integrate into existing cards.
+        final card = _cardsByAccountId.putIfAbsent(status.account.id, () {
           final created = DigestAuthorCard(
             account: status.account,
             entries: [],
@@ -356,18 +458,18 @@ class DigestController extends ChangeNotifier {
           isSummarizing: true,
         );
         card.entries.add(entry);
-        allEntries.add(entry);
+        newEntries.add(entry);
       }
 
-      // Draw all author cards immediately with "[HH:mm]: Resumindo" placeholders.
+      // Draw all author cards immediately with "[dd/MM HH:mm]: Resumindo" placeholders.
       notifyListeners();
 
-      if (allEntries.isEmpty) {
+      if (newEntries.isEmpty) {
         return;
       }
 
       if (engine == null) {
-        for (final entry in allEntries) {
+        for (final entry in newEntries) {
           entry.isSummarizing = false;
         }
         _errorMessage = selection.unavailableReason ??
@@ -380,20 +482,20 @@ class DigestController extends ChangeNotifier {
 
       await engine.prepare();
       try {
-        // 5. Extract only the subject for each extracted toot, one by one.
-        for (var i = 0; i < allEntries.length; i++) {
+        // 5. Extract only the subject for each newly extracted toot, one by one.
+        for (var i = 0; i < newEntries.length; i++) {
           if (token.isCancelled) {
-            for (var j = i; j < allEntries.length; j++) {
-              allEntries[j].isSummarizing = false;
+            for (var j = i; j < newEntries.length; j++) {
+              newEntries[j].isSummarizing = false;
             }
             break;
           }
 
-          final entry = allEntries[i];
+          final entry = newEntries[i];
           _progress = DigestRunProgress(
-            stageLabel: 'Extraindo assunto ${i + 1} de ${allEntries.length}…',
+            stageLabel: 'Extraindo assunto ${i + 1} de ${newEntries.length}…',
             completedClusters: i,
-            totalClusters: allEntries.length,
+            totalClusters: newEntries.length,
           );
           notifyListeners();
 
@@ -436,6 +538,10 @@ class DigestController extends ChangeNotifier {
     await storage.clearDigestItems(accountKey);
     _items = const [];
     _authorCards = [];
+    _cardsByAccountId.clear();
+    _seenStatusIds.clear();
+    _oldestTimelineStatusId = null;
+    _hasMoreHistory = false;
     notifyListeners();
   }
 }

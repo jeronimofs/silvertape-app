@@ -57,6 +57,7 @@ abstract interface class FediverseBackend {
   Future<PagedResult<FediverseStatus>> fetchHomeTimeline(
     AccountContext context, {
     Uri? pageUrl,
+    String? maxId,
     int limit = 40,
   });
 

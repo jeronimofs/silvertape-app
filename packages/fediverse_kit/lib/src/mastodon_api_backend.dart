@@ -238,6 +238,7 @@ class MastodonApiBackend implements FediverseBackend {
   Future<PagedResult<FediverseStatus>> fetchHomeTimeline(
     AccountContext context, {
     Uri? pageUrl,
+    String? maxId,
     int limit = 40,
   }) async {
     final uri = pageUrl ??
@@ -245,6 +246,7 @@ class MastodonApiBackend implements FediverseBackend {
           path: '/api/v1/timelines/home',
           queryParameters: <String, String>{
             'limit': '$limit',
+            if (maxId != null && maxId.isNotEmpty) 'max_id': maxId,
           },
         );
     final response = await _send(
