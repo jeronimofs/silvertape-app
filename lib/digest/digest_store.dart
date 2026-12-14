@@ -274,6 +274,7 @@ class DigestController extends ChangeNotifier {
   final Future<EngineSelection> Function() selectEngine;
 
   bool _isRunning = false;
+  bool _isLoadingMore = false;
   bool _hasMoreHistory = false;
   DigestRunProgress? _progress;
   String? _errorMessage;
@@ -293,6 +294,7 @@ class DigestController extends ChangeNotifier {
   String? _engineLabel;
 
   bool get isRunning => _isRunning;
+  bool get isLoadingMore => _isLoadingMore;
   bool get hasMoreHistory => _hasMoreHistory;
   bool get needsFullRefresh24h =>
       _lastUpdatedAt == null ||
@@ -399,18 +401,24 @@ class DigestController extends ChangeNotifier {
 
     final nextCutoff = previousCutoff.subtract(const Duration(hours: 24));
     _currentCutoff = nextCutoff;
+    _isLoadingMore = true;
 
-    await _runWindow(
-      context: context,
-      matcher: matcher,
-      manualExcludedIds: _lastManualExcludedIds,
-      cutoff: nextCutoff,
-      maxId: _oldestTimelineStatusId,
-      sinceId: null,
-      prependNew: false,
-      updateLastUpdatedAt: false,
-      stageLabel: 'Carregando mais 24h…',
-    );
+    try {
+      await _runWindow(
+        context: context,
+        matcher: matcher,
+        manualExcludedIds: _lastManualExcludedIds,
+        cutoff: nextCutoff,
+        maxId: _oldestTimelineStatusId,
+        sinceId: null,
+        prependNew: false,
+        updateLastUpdatedAt: false,
+        stageLabel: 'Carregando mais 24h…',
+      );
+    } finally {
+      _isLoadingMore = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _runWindow({

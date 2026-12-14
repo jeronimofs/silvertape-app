@@ -268,6 +268,8 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
                 : entry.targetStatus.account.username;
             final boostedBy =
                 entry.status.reblog != null ? entry.status.account : null;
+            final boostedAt =
+                entry.status.reblog != null ? entry.status.createdAt : null;
             Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => ThreadScreen(
@@ -277,6 +279,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
                   backend: _backend,
                   accountContext: _activeContext,
                   boostedBy: boostedBy,
+                  boostedAt: boostedAt,
                 ),
               ),
             );

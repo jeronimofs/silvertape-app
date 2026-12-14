@@ -5,6 +5,7 @@
 
 import 'package:content_kit/content_kit.dart';
 import 'package:fediverse_kit/fediverse_kit.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/silvertape_theme.dart';
@@ -20,6 +21,7 @@ class ThreadScreen extends StatefulWidget {
     this.backend,
     this.accountContext,
     this.boostedBy,
+    this.boostedAt,
   });
 
   final String title;
@@ -28,6 +30,7 @@ class ThreadScreen extends StatefulWidget {
   final FediverseBackend? backend;
   final AccountContext? accountContext;
   final FediverseAccount? boostedBy;
+  final DateTime? boostedAt;
 
   @override
   State<ThreadScreen> createState() => _ThreadScreenState();
@@ -38,6 +41,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
   bool _loading = false;
   String? _error;
   final Set<String> _revealedCws = {};
+  final Map<String, PreviewCard?> _ogCache = {};
+  final Set<String> _ogFetching = {};
 
   @override
   void initState() {
@@ -135,7 +140,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
                               const SizedBox(height: 10),
                           itemBuilder: (context, index) {
                             if (widget.boostedBy != null && index == 0) {
-                              return _buildBoostBanner(widget.boostedBy!);
+                              return _buildBoostBanner(
+                                widget.boostedBy!,
+                                widget.boostedAt,
+                              );
                             }
                             final nodeIndex = widget.boostedBy != null
                                 ? index - 1
@@ -195,10 +203,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
     return result;
   }
 
-  Widget _buildBoostBanner(FediverseAccount account) {
+  Widget _buildBoostBanner(FediverseAccount account, DateTime? boostedAt) {
     final colors = SilverTapeTheme.colorsOf(context);
     final name =
         account.displayName.isNotEmpty ? account.displayName : account.username;
+    final when = boostedAt != null ? ' em ${_formatDateTime(boostedAt)}' : '';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -212,7 +221,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Retootado por $name (${_fullHandle(account)})',
+              'Retootado por $name (${_fullHandle(account)})$when',
               style: TextStyle(
                 color: colors.textPrimary,
                 fontSize: 12.5,
@@ -347,6 +356,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
               const SizedBox(height: 8),
               _buildMediaThumbnail(media),
             ],
+            if (_resolvePreviewCard(status, parsed) case final preview?) ...[
+              const SizedBox(height: 8),
+              _buildLinkPreviewCard(preview),
+            ],
           ],
           const SizedBox(height: 10),
           Divider(height: 1, color: colors.border),
@@ -449,6 +462,170 @@ class _ThreadScreenState extends State<ThreadScreen> {
     });
   }
 
+  PreviewCard? _resolvePreviewCard(
+    FediverseStatus status,
+    ParsedHtmlContent parsed,
+  ) {
+    if (status.card != null && status.card!.title.isNotEmpty) {
+      return status.card;
+    }
+    String? firstExternalUrl;
+    for (final seg in parsed.segments) {
+      final url = seg.linkUrl;
+      if (url == null || url.isEmpty) continue;
+      final uri = Uri.tryParse(url);
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        continue;
+      }
+      // Skip @mention or #tag-style links when possible; prefer article/web links.
+      if (seg.text.trim().startsWith('@') || seg.text.trim().startsWith('#')) {
+        continue;
+      }
+      firstExternalUrl = url;
+      break;
+    }
+    if (firstExternalUrl == null) return null;
+    if (_ogCache.containsKey(firstExternalUrl)) {
+      return _ogCache[firstExternalUrl];
+    }
+    if (_ogFetching.add(firstExternalUrl)) {
+      _fetchOpenGraphPreview(firstExternalUrl);
+    }
+    return null;
+  }
+
+  Future<void> _fetchOpenGraphPreview(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      final resp = await http.get(uri).timeout(const Duration(seconds: 5));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final body = resp.body;
+        final title = _extractMeta(body, 'og:title') ??
+            _extractMeta(body, 'twitter:title') ??
+            _extractHtmlTitle(body);
+        final desc = _extractMeta(body, 'og:description') ??
+            _extractMeta(body, 'twitter:description') ??
+            '';
+        final image = _extractMeta(body, 'og:image') ??
+            _extractMeta(body, 'twitter:image');
+        if (title != null && title.isNotEmpty) {
+          _ogCache[url] = PreviewCard(
+            url: url,
+            title: title,
+            description: desc,
+            image: image,
+            providerName: uri.host,
+          );
+        } else {
+          _ogCache[url] = null;
+        }
+      } else {
+        _ogCache[url] = null;
+      }
+    } catch (_) {
+      _ogCache[url] = null;
+    } finally {
+      _ogFetching.remove(url);
+      if (mounted) setState(() {});
+    }
+  }
+
+  String? _extractMeta(String html, String property) {
+    final pattern = RegExp(
+      '<meta[^>]+(?:property|name)=["\']${RegExp.escape(property)}["\'][^>]+content=["\']([^"\']+)["\']',
+      caseSensitive: false,
+    );
+    final m = pattern.firstMatch(html);
+    if (m != null) return m.group(1)?.trim();
+    final reversePattern = RegExp(
+      '<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']${RegExp.escape(property)}["\']',
+      caseSensitive: false,
+    );
+    return reversePattern.firstMatch(html)?.group(1)?.trim();
+  }
+
+  String? _extractHtmlTitle(String html) {
+    final m = RegExp(
+      r'<title[^>]*>([\s\S]*?)</title>',
+      caseSensitive: false,
+    ).firstMatch(html);
+    return m?.group(1)?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  Widget _buildLinkPreviewCard(PreviewCard card) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    final domain = (card.providerName != null && card.providerName!.isNotEmpty)
+        ? card.providerName!
+        : (Uri.tryParse(card.url)?.host ?? card.url);
+    final imageUrl = card.image ?? '';
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: colors.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (imageUrl.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: Image.network(
+                imageUrl,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  domain,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.textSecondary,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  card.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (card.description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    card.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.textSecondary,
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMediaThumbnail(MediaAttachment media) {
     final colors = SilverTapeTheme.colorsOf(context);
     final thumbUrl =
@@ -473,11 +650,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
           border: Border.all(color: colors.border),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (thumbUrl.isNotEmpty)
-              Stack(
+        child: thumbUrl.isNotEmpty
+            ? Stack(
                 alignment: Alignment.center,
                 children: [
                   ConstrainedBox(
@@ -486,6 +660,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                       thumbUrl,
                       width: double.infinity,
                       fit: BoxFit.cover,
+                      semanticLabel: alt.isNotEmpty ? alt : null,
                       errorBuilder: (_, _, _) => Padding(
                         padding: const EdgeInsets.all(12),
                         child: Text(
@@ -511,18 +686,95 @@ class _ThreadScreenState extends State<ThreadScreen> {
                         size: 28,
                       ),
                     ),
+                  if (alt.isNotEmpty)
+                    Positioned(
+                      bottom: 8,
+                      right: 8,
+                      child: Semantics(
+                        button: true,
+                        label: 'Descrição alternativa da mídia',
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.78),
+                          borderRadius: BorderRadius.circular(6),
+                          child: InkWell(
+                            onTap: () => _openAltTextDialog(alt),
+                            borderRadius: BorderRadius.circular(6),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 5,
+                              ),
+                              child: Text(
+                                'ALT',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
-              ),
-            if (alt.isNotEmpty || thumbUrl.isEmpty)
-              Padding(
+              )
+            : Padding(
                 padding: const EdgeInsets.all(10),
-                child: Text(
-                  alt.isNotEmpty ? alt : '[${media.type} anexo]',
-                  style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '[${media.type} anexo]',
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    if (alt.isNotEmpty)
+                      Semantics(
+                        button: true,
+                        label: 'Descrição alternativa da mídia',
+                        child: TextButton(
+                          onPressed: () => _openAltTextDialog(alt),
+                          child: const Text('ALT'),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-          ],
+      ),
+    );
+  }
+
+  void _openAltTextDialog(String altText) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.surface,
+        title: Text(
+          'Texto alternativo (ALT)',
+          style: TextStyle(color: colors.textPrimary, fontSize: 16),
         ),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            altText,
+            style: TextStyle(
+              color: colors.textPrimary,
+              fontSize: 14,
+              height: 1.45,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Fechar'),
+          ),
+        ],
       ),
     );
   }

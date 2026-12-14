@@ -301,6 +301,35 @@ class CustomEmoji {
   }
 }
 
+class PreviewCard {
+  const PreviewCard({
+    required this.url,
+    required this.title,
+    this.description = '',
+    this.type = 'link',
+    this.image,
+    this.providerName,
+  });
+
+  final String url;
+  final String title;
+  final String description;
+  final String type;
+  final String? image;
+  final String? providerName;
+
+  factory PreviewCard.fromJson(Map<String, dynamic> json) {
+    return PreviewCard(
+      url: _asString(json['url']) ?? '',
+      title: _asString(json['title']) ?? '',
+      description: _asString(json['description']) ?? '',
+      type: _asString(json['type']) ?? 'link',
+      image: _asString(json['image']),
+      providerName: _asString(json['provider_name']),
+    );
+  }
+}
+
 class MediaAttachment {
   const MediaAttachment({
     required this.id,
@@ -411,6 +440,7 @@ class FediverseStatus {
     this.reblog,
     this.mediaAttachments = const [],
     this.poll,
+    this.card,
     this.emojis = const [],
     this.filtered = const [],
     this.favouritesCount = 0,
@@ -437,6 +467,7 @@ class FediverseStatus {
   final FediverseStatus? reblog;
   final List<MediaAttachment> mediaAttachments;
   final Poll? poll;
+  final PreviewCard? card;
   final List<CustomEmoji> emojis;
   final List<FilterResult> filtered;
   final int favouritesCount;
@@ -452,6 +483,7 @@ class FediverseStatus {
     final accountMap = _asMap(json['account']) ?? const <String, dynamic>{};
     final reblogMap = _asMap(json['reblog']);
     final pollMap = _asMap(json['poll']);
+    final cardMap = _asMap(json['card']);
 
     return FediverseStatus(
       id: _asString(json['id']) ?? '',
@@ -473,6 +505,7 @@ class FediverseStatus {
           .map(MediaAttachment.fromJson)
           .toList(growable: false),
       poll: pollMap != null ? Poll.fromJson(pollMap) : null,
+      card: cardMap != null ? PreviewCard.fromJson(cardMap) : null,
       emojis: _asList(json['emojis'])
           .map(_asMap)
           .whereType<Map<String, dynamic>>()

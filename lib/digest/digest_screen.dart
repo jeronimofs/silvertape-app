@@ -13,7 +13,7 @@ import '../widgets/silvertape_ui.dart';
 import 'digest_store.dart';
 
 /// Home Digest screen (§7.8).
-class DigestScreen extends StatelessWidget {
+class DigestScreen extends StatefulWidget {
   const DigestScreen({
     super.key,
     required this.accountStore,
@@ -32,9 +32,16 @@ class DigestScreen extends StatelessWidget {
   final ValueChanged<DigestTootEntry>? onOpenEntry;
 
   @override
+  State<DigestScreen> createState() => _DigestScreenState();
+}
+
+class _DigestScreenState extends State<DigestScreen> {
+  double _bottomPullProgress = 0;
+
+  @override
   Widget build(BuildContext context) {
     final colors = SilverTapeTheme.colorsOf(context);
-    final active = accountStore.activeAccount;
+    final active = widget.accountStore.activeAccount;
 
     final trailing = active == null
         ? const SilverTapePill(
@@ -42,9 +49,9 @@ class DigestScreen extends StatelessWidget {
             tone: SilverTapePillTone.neutral,
           )
         : PopupMenuButton<String>(
-            onSelected: accountStore.selectAccount,
+            onSelected: widget.accountStore.selectAccount,
             itemBuilder: (context) => [
-              for (final acc in accountStore.accounts)
+              for (final acc in widget.accountStore.accounts)
                 PopupMenuItem<String>(
                   value: acc.accountKey,
                   child: Text('@${acc.handle}'),
@@ -69,7 +76,7 @@ class DigestScreen extends StatelessWidget {
                   message:
                       'Adicione uma conta Mastodon ou compatível nos Ajustes para gerar resumos locais do que você segue.',
                   actionLabel: 'Ir para Ajustes',
-                  onAction: onOpenSettings,
+                  onAction: widget.onOpenSettings,
                 )
               : active.needsRelogin
                   ? SilverTapeEmptyState(
@@ -78,23 +85,38 @@ class DigestScreen extends StatelessWidget {
                       message:
                           'A conta @${active.handle} precisa autenticar novamente para continuar.',
                       actionLabel: 'Gerenciar contas',
-                      onAction: onOpenSettings,
+                      onAction: widget.onOpenSettings,
                     )
                   : ListenableBuilder(
-                      listenable: digestController,
+                      listenable: widget.digestController,
                       builder: (context, _) {
                         return NotificationListener<ScrollNotification>(
                           onNotification: (notification) {
-                            if (digestController.hasMoreHistory &&
-                                !digestController.isRunning &&
-                                notification.metrics.pixels >
-                                    notification.metrics.maxScrollExtent + 56) {
-                              digestController.loadMore24h();
+                            final metrics = notification.metrics;
+                            final overscroll =
+                                metrics.pixels - metrics.maxScrollExtent;
+                            if (widget.digestController.hasMoreHistory &&
+                                !widget.digestController.isRunning &&
+                                overscroll > 0) {
+                              final nextProgress =
+                                  (overscroll / 56.0).clamp(0.0, 1.0);
+                              if ((nextProgress - _bottomPullProgress).abs() >
+                                  0.05) {
+                                setState(
+                                    () => _bottomPullProgress = nextProgress);
+                              }
+                              if (overscroll > 56) {
+                                _bottomPullProgress = 0;
+                                widget.digestController.loadMore24h();
+                              }
+                            } else if (_bottomPullProgress != 0 &&
+                                overscroll <= 0) {
+                              setState(() => _bottomPullProgress = 0);
                             }
                             return false;
                           },
                           child: RefreshIndicator(
-                            onRefresh: onRefresh,
+                            onRefresh: widget.onRefresh,
                             child: ListView(
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),
@@ -102,23 +124,23 @@ class DigestScreen extends StatelessWidget {
                               padding: const EdgeInsets.all(16),
                               children: [
                               _TopActionRow(
-                                engineName: digestController.engineLabel,
-                                isRunning: digestController.isRunning,
-                                onRefresh: onRefresh,
+                                engineName: widget.digestController.engineLabel,
+                                isRunning: widget.digestController.isRunning,
+                                onRefresh: widget.onRefresh,
                               ),
-                              if (digestController.isRunning &&
-                                  digestController.progress != null) ...[
+                              if (widget.digestController.isRunning &&
+                                  widget.digestController.progress != null) ...[
                                 const SizedBox(height: 12),
                                 _ProgressCard(
-                                  progress: digestController.progress!,
-                                  onCancel: digestController.cancel,
+                                  progress: widget.digestController.progress!,
+                                  onCancel: widget.digestController.cancel,
                                 ),
                               ],
-                              if (digestController.errorMessage != null) ...[
+                              if (widget.digestController.errorMessage != null) ...[
                                 const SizedBox(height: 12),
                                 SilverTapeCard(
                                   child: Text(
-                                    digestController.errorMessage!,
+                                    widget.digestController.errorMessage!,
                                     style: TextStyle(
                                       color: colors.danger,
                                       fontSize: 12,
@@ -127,48 +149,51 @@ class DigestScreen extends StatelessWidget {
                                 ),
                               ],
                               const SizedBox(height: 12),
-                              if (digestController.authorCards.isEmpty &&
-                                  digestController.items.isEmpty &&
-                                  !digestController.isRunning)
+                              if (widget.digestController.authorCards.isEmpty &&
+                                  widget.digestController.items.isEmpty &&
+                                  !widget.digestController.isRunning)
                                 SilverTapeEmptyState(
                                   icon: Icons.auto_awesome_outlined,
                                   title: 'Nenhum resumo ainda',
                                   message:
                                       'Toque em "Atualizar" para buscar posts das últimas 24h e extrair os assuntos no seu dispositivo.',
                                   actionLabel: 'Atualizar agora',
-                                  onAction: onRefresh,
+                                  onAction: widget.onRefresh,
                                 )
-                              else if (digestController.authorCards.isNotEmpty) ...[
+                              else if (widget.digestController.authorCards.isNotEmpty) ...[
                                 for (final card
-                                    in digestController.authorCards) ...[
+                                    in widget.digestController.authorCards) ...[
                                   _DigestAuthorCardWidget(
                                     card: card,
-                                    onOpenEntry: onOpenEntry,
+                                    onOpenEntry: widget.onOpenEntry,
                                   ),
                                   const SizedBox(height: 10),
                                 ],
-                                if (digestController.hasMoreHistory) ...[
-                                  const SizedBox(height: 6),
+                                if (widget.digestController.isLoadingMore ||
+                                    _bottomPullProgress > 0.05) ...[
+                                  const SizedBox(height: 8),
                                   Center(
-                                    child: Text(
-                                      digestController.isRunning
-                                          ? 'Carregando mais 24h…'
-                                          : 'Puxe para cima no fim da lista para carregar mais 24h',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: colors.textSecondary,
-                                        fontSize: 11.5,
+                                    child: SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: colors.accent,
+                                        value: widget
+                                                .digestController.isLoadingMore
+                                            ? null
+                                            : _bottomPullProgress,
                                       ),
                                     ),
                                   ),
                                   const SizedBox(height: 8),
                                 ],
                               ] else
-                                for (final item in digestController.items) ...[
+                                for (final item in widget.digestController.items) ...[
                                   _DigestItemCard(
                                     item: item,
-                                    onTap: onOpenItem != null
-                                        ? () => onOpenItem!(item)
+                                    onTap: widget.onOpenItem != null
+                                        ? () => widget.onOpenItem!(item)
                                         : null,
                                   ),
                                   const SizedBox(height: 10),
