@@ -235,6 +235,35 @@ class MastodonApiBackend implements FediverseBackend {
   }
 
   @override
+  Future<PagedResult<FediverseStatus>> fetchHomeTimeline(
+    AccountContext context, {
+    Uri? pageUrl,
+    int limit = 40,
+  }) async {
+    final uri = pageUrl ??
+        context.serverBaseUrl.replace(
+          path: '/api/v1/timelines/home',
+          queryParameters: <String, String>{
+            'limit': '$limit',
+          },
+        );
+    final response = await _send(
+      'GET',
+      uri,
+      bucketKey: context.accountKey,
+      accessToken: context.accessToken,
+    );
+    final list = _decodeJsonList(response.body);
+    return PagedResult(
+      items: list
+          .whereType<Map<String, dynamic>>()
+          .map(FediverseStatus.fromJson)
+          .toList(growable: false),
+      links: LinkHeaderParser.parse(_headerIgnoreCase(response.headers, 'link')),
+    );
+  }
+
+  @override
   Future<PagedResult<FediverseStatus>> fetchAccountStatuses(
     AccountContext context,
     String targetAccountId, {

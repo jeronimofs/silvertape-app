@@ -58,6 +58,38 @@ class FediverseDigestDataSource implements DigestDataSource {
     return excluded;
   }
 
+  Future<List<FediverseStatus>> fetchHomeTimeline24h(
+    AccountContext context, {
+    required DateTime cutoff,
+    int maxPosts = 400,
+  }) async {
+    final collected = <FediverseStatus>[];
+    Uri? nextUrl;
+
+    while (collected.length < maxPosts) {
+      final page = await backend.fetchHomeTimeline(
+        context,
+        pageUrl: nextUrl,
+      );
+      if (page.items.isEmpty) break;
+
+      var hitCutoff = false;
+      for (final status in page.items) {
+        if (status.createdAt.toUtc().isBefore(cutoff)) {
+          hitCutoff = true;
+          break;
+        }
+        collected.add(status);
+        if (collected.length >= maxPosts) break;
+      }
+
+      if (hitCutoff || page.links.next == null) break;
+      nextUrl = page.links.next;
+    }
+
+    return collected;
+  }
+
   @override
   Future<List<FediverseStatus>> fetchAccountStatuses(
     AccountContext context,
@@ -139,6 +171,50 @@ class InMemoryDigestStorage implements DigestStorage {
   }
 }
 
+/// A single toot entry under an author card in the 24h Digest.
+class DigestTootEntry {
+  DigestTootEntry({
+    required this.status,
+    required this.targetStatus,
+    required this.createdAt,
+    required this.plainText,
+    this.subject,
+    this.isSummarizing = true,
+  });
+
+  /// The timeline status (may be a retoot).
+  final FediverseStatus status;
+
+  /// The original status to summarize and open in the thread view.
+  final FediverseStatus targetStatus;
+
+  /// Timestamp of the post in the home timeline.
+  final DateTime createdAt;
+
+  /// Pure plain-text content with appended media alt texts.
+  final String plainText;
+
+  /// Short subject extracted by the local LLM, or null while pending.
+  String? subject;
+
+  /// True while waiting for or running the local LLM on this toot.
+  bool isSummarizing;
+}
+
+/// An author card in the 24h Digest, ordered with most recent authors first.
+class DigestAuthorCard {
+  DigestAuthorCard({
+    required this.account,
+    required this.entries,
+  });
+
+  /// Followed account that wrote or retooted the posts.
+  final FediverseAccount account;
+
+  /// Toots by/retooted by this author in the last 24h (newest first).
+  final List<DigestTootEntry> entries;
+}
+
 /// Coordinates digest generation, progressive updates, and cancellation.
 class DigestController extends ChangeNotifier {
   DigestController({
@@ -158,6 +234,8 @@ class DigestController extends ChangeNotifier {
   DigestRunProgress? _progress;
   String? _errorMessage;
   List<DigestItem> _items = const [];
+  List<DigestAuthorCard> _authorCards = [];
+  final Map<String, bool> _optOutCache = {};
   DigestCancellationToken? _cancellation;
   String? _engineLabel;
 
@@ -165,6 +243,7 @@ class DigestController extends ChangeNotifier {
   DigestRunProgress? get progress => _progress;
   String? get errorMessage => _errorMessage;
   List<DigestItem> get items => _items;
+  List<DigestAuthorCard> get authorCards => _authorCards;
 
   /// Name of the engine used by the last selection, or a neutral label before any run.
   String get engineLabel => _engineLabel ?? 'Modelo local';
@@ -172,6 +251,27 @@ class DigestController extends ChangeNotifier {
   Future<void> loadForAccount(String accountKey) async {
     _items = await storage.loadDigestItems(accountKey);
     notifyListeners();
+  }
+
+  bool _isExcluded(
+    FediverseAccount account,
+    OptOutMatcher matcher,
+    Set<String> manualExcludedIds,
+  ) {
+    if (manualExcludedIds.contains(account.id)) return true;
+    return _optOutCache.putIfAbsent(
+      account.id,
+      () => !matcher.evaluateAccount(account).eligible,
+    );
+  }
+
+  String _fallbackSubject(String plainText) {
+    final firstLine = plainText
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => plainText.trim());
+    if (firstLine.length <= 72) return firstLine;
+    return '${firstLine.substring(0, 72).trimRight()}…';
   }
 
   Future<void> runDigest({
@@ -183,46 +283,141 @@ class DigestController extends ChangeNotifier {
     if (_isRunning) return;
     _isRunning = true;
     _errorMessage = null;
-    _progress = const DigestRunProgress(stageLabel: 'Iniciando…');
+    _authorCards = [];
+    _progress = const DigestRunProgress(
+      stageLabel: 'Buscando feed das últimas 24h…',
+    );
     final token = DigestCancellationToken();
     _cancellation = token;
     notifyListeners();
 
     try {
-      // Without a real engine there is nothing to summarize: report why instead of
-      // producing placeholder text.
       final selection = await selectEngine();
       final engine = selection.engine;
       _engineLabel = engine?.displayName;
+
+      final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+      final List<FediverseStatus> timeline;
+      if (dataSource is FediverseDigestDataSource) {
+        timeline = await (dataSource as FediverseDigestDataSource)
+            .fetchHomeTimeline24h(context, cutoff: cutoff);
+      } else {
+        timeline = const [];
+      }
+
+      if (token.isCancelled) return;
+
+      final cardsByAccountId = <String, DigestAuthorCard>{};
+      final allEntries = <DigestTootEntry>[];
+
+      for (final status in timeline) {
+        // 3a. Discard replies to another toot.
+        if (status.inReplyToId != null) continue;
+
+        // 3b. Consider original posts and retoots.
+        final isRetoot = status.reblog != null;
+        final target = status.reblog ?? status;
+
+        // 3c. Check AI opt-out (cached), and for retoots also check original author.
+        if (_isExcluded(status.account, matcher, manualExcludedIds)) continue;
+        if (isRetoot &&
+            _isExcluded(target.account, matcher, manualExcludedIds)) {
+          continue;
+        }
+
+        // 3e. Plain text only + media alt texts appended at the end.
+        final plain = HtmlContentConverter.toPlainText(target.content);
+        final altTexts = target.mediaAttachments
+            .map((m) => m.description?.trim() ?? '')
+            .where((d) => d.isNotEmpty)
+            .toList();
+        final combinedParts = <String>[
+          if (plain.isNotEmpty) plain,
+          ...altTexts,
+        ];
+        final combinedText = combinedParts.join('\n').trim();
+        if (combinedText.isEmpty) continue;
+
+        // 3d / 4. First appearance in reverse-chronological feed keeps newest authors on top.
+        final card = cardsByAccountId.putIfAbsent(status.account.id, () {
+          final created = DigestAuthorCard(
+            account: status.account,
+            entries: [],
+          );
+          _authorCards.add(created);
+          return created;
+        });
+
+        final entry = DigestTootEntry(
+          status: status,
+          targetStatus: target,
+          createdAt: status.createdAt,
+          plainText: combinedText,
+          isSummarizing: true,
+        );
+        card.entries.add(entry);
+        allEntries.add(entry);
+      }
+
+      // Draw all author cards immediately with "[HH:mm]: Resumindo" placeholders.
+      notifyListeners();
+
+      if (allEntries.isEmpty) {
+        return;
+      }
+
       if (engine == null) {
+        for (final entry in allEntries) {
+          entry.isSummarizing = false;
+        }
         _errorMessage = selection.unavailableReason ??
             'Nenhum modelo local disponível para gerar resumos.';
         return;
       }
 
-      final pipeline = DigestPipeline(
-        dataSource: dataSource,
-        storage: storage,
-        optOutMatcher: matcher,
-        engine: engine,
-      );
+      const promptBuilder = PromptBuilder();
+      const validator = OutputValidator();
 
-      await pipeline.run(
-        context,
-        config: config,
-        manualExcludedIds: manualExcludedIds,
-        cancellation: token,
-        onProgress: (p) {
-          _progress = p;
-          notifyListeners();
-        },
-        onItemProduced: (item) async {
-          _items = await storage.loadDigestItems(context.accountKey);
-          notifyListeners();
-        },
-      );
+      await engine.prepare();
+      try {
+        // 5. Extract only the subject for each extracted toot, one by one.
+        for (var i = 0; i < allEntries.length; i++) {
+          if (token.isCancelled) {
+            for (var j = i; j < allEntries.length; j++) {
+              allEntries[j].isSummarizing = false;
+            }
+            break;
+          }
 
-      _items = await storage.loadDigestItems(context.accountKey);
+          final entry = allEntries[i];
+          _progress = DigestRunProgress(
+            stageLabel: 'Extraindo assunto ${i + 1} de ${allEntries.length}…',
+            completedClusters: i,
+            totalClusters: allEntries.length,
+          );
+          notifyListeners();
+
+          try {
+            final result = await engine.summarize(
+              ClusterRequest(
+                clusterId: entry.targetStatus.id,
+                systemPrompt: promptBuilder.buildSubjectSystemPrompt(),
+                userPrompt:
+                    promptBuilder.buildSubjectUserPrompt(entry.plainText),
+              ),
+            );
+            entry.subject = validator.validateSubject(result.text) ??
+                _fallbackSubject(entry.plainText);
+          } catch (_) {
+            entry.subject = _fallbackSubject(entry.plainText);
+          } finally {
+            entry.isSummarizing = false;
+            notifyListeners();
+          }
+        }
+      } finally {
+        await engine.unload();
+      }
     } catch (e) {
       _errorMessage = e.toString();
     } finally {
@@ -240,6 +435,7 @@ class DigestController extends ChangeNotifier {
   Future<void> clearHistory(String accountKey) async {
     await storage.clearDigestItems(accountKey);
     _items = const [];
+    _authorCards = [];
     notifyListeners();
   }
 }

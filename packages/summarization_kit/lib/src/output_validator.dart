@@ -32,4 +32,34 @@ class OutputValidator {
 
     return cleaned;
   }
+
+  /// Normalizes a short subject line returned by the LLM.
+  String? validateSubject(String rawOutput) {
+    var cleaned = rawOutput.replaceAll(_thinkBlock, '').trim();
+    if (cleaned.isEmpty) return null;
+
+    // Take only the first non-empty line.
+    final lines = cleaned
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return null;
+    cleaned = lines.first;
+
+    // Strip common prefixes and wrapping quotes.
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^(assunto|tema|tópico|topico|resumo|subject|topic)\s*:\s*',
+          caseSensitive: false),
+      '',
+    );
+    cleaned = cleaned.replaceAll(RegExp(r'^["“”\x27]+|["“”\x27]+$'), '').trim();
+    cleaned = cleaned.replaceFirst(RegExp(r'\.+$'), '').trim();
+    if (cleaned.isEmpty) return null;
+
+    if (cleaned.length > 140) {
+      cleaned = '${cleaned.substring(0, 140).trimRight()}…';
+    }
+    return cleaned;
+  }
 }

@@ -229,6 +229,23 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
                   title: item.authorLabels.join(', '),
                   statusIds: item.statusIds,
                   backend: _backend,
+                  accountContext: _activeContext,
+                ),
+              ),
+            );
+          },
+          onOpenEntry: (entry) {
+            final author = entry.targetStatus.account.displayName.isNotEmpty
+                ? entry.targetStatus.account.displayName
+                : entry.targetStatus.account.username;
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ThreadScreen(
+                  title: author,
+                  statusIds: [entry.targetStatus.id],
+                  initialStatuses: [entry.targetStatus],
+                  backend: _backend,
+                  accountContext: _activeContext,
                 ),
               ),
             );

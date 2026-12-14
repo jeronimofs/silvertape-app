@@ -26,6 +26,7 @@ android/app/build/
 
 # Native build artifacts
 native/build/
+native/llama_cpp/llama.cpp/
 *.gguf
 
 # Generated iOS llama.cpp static library (see native/llama_cpp/build-ios.sh)

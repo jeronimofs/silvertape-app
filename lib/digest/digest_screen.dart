@@ -3,6 +3,7 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0
 // (see LICENSE). Required Notice: Copyright 2026 Jerônimo Fagundes da Silva.
 
+import 'package:fediverse_kit/fediverse_kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:summarization_kit/summarization_kit.dart';
 
@@ -20,6 +21,7 @@ class DigestScreen extends StatelessWidget {
     required this.onRefresh,
     required this.onOpenSettings,
     this.onOpenItem,
+    this.onOpenEntry,
   });
 
   final AccountStore accountStore;
@@ -27,6 +29,7 @@ class DigestScreen extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback onOpenSettings;
   final ValueChanged<DigestItem>? onOpenItem;
+  final ValueChanged<DigestTootEntry>? onOpenEntry;
 
   @override
   Widget build(BuildContext context) {
@@ -111,16 +114,26 @@ class DigestScreen extends StatelessWidget {
                                 ),
                               ],
                               const SizedBox(height: 12),
-                              if (digestController.items.isEmpty &&
+                              if (digestController.authorCards.isEmpty &&
+                                  digestController.items.isEmpty &&
                                   !digestController.isRunning)
                                 SilverTapeEmptyState(
                                   icon: Icons.auto_awesome_outlined,
                                   title: 'Nenhum resumo ainda',
                                   message:
-                                      'Toque em "Atualizar" para buscar novos posts de contas elegíveis e resumi-los no seu dispositivo.',
+                                      'Toque em "Atualizar" para buscar posts das últimas 24h e extrair os assuntos no seu dispositivo.',
                                   actionLabel: 'Atualizar agora',
                                   onAction: onRefresh,
                                 )
+                              else if (digestController.authorCards.isNotEmpty)
+                                for (final card
+                                    in digestController.authorCards) ...[
+                                  _DigestAuthorCardWidget(
+                                    card: card,
+                                    onOpenEntry: onOpenEntry,
+                                  ),
+                                  const SizedBox(height: 10),
+                                ]
                               else
                                 for (final item in digestController.items) ...[
                                   _DigestItemCard(
@@ -227,6 +240,170 @@ class _ProgressCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DigestAuthorCardWidget extends StatelessWidget {
+  const _DigestAuthorCardWidget({
+    required this.card,
+    this.onOpenEntry,
+  });
+
+  final DigestAuthorCard card;
+  final ValueChanged<DigestTootEntry>? onOpenEntry;
+
+  String _fullHandle(FediverseAccount account) {
+    if (account.acct.contains('@')) return '@${account.acct}';
+    final host = Uri.tryParse(account.url ?? '')?.host ?? '';
+    return host.isNotEmpty ? '@${account.acct}@$host' : '@${account.acct}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    final account = card.account;
+    final displayName =
+        account.displayName.isNotEmpty ? account.displayName : account.username;
+    final handle = _fullHandle(account);
+    final avatarUrl = account.avatar ?? '';
+
+    return SilverTapeCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: colors.accent.withValues(alpha: 0.16),
+                backgroundImage:
+                    avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
+                child: avatarUrl.isEmpty
+                    ? Text(
+                        displayName.isNotEmpty
+                            ? displayName.substring(0, 1).toUpperCase()
+                            : '?',
+                        style: TextStyle(
+                          color: colors.accent,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      handle,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < card.entries.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 12,
+                color: colors.border.withValues(alpha: 0.4),
+              ),
+            _DigestTootRow(
+              entry: card.entries[i],
+              onTap: onOpenEntry != null
+                  ? () => onOpenEntry!(card.entries[i])
+                  : null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DigestTootRow extends StatelessWidget {
+  const _DigestTootRow({
+    required this.entry,
+    this.onTap,
+  });
+
+  final DigestTootEntry entry;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    final local = entry.createdAt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: entry.isSummarizing
+                  ? Row(
+                      children: [
+                        Text(
+                          '$hh:$mm: Resumindo',
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 13.5,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.accent,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      '$hh:$mm: ${entry.subject ?? ''}',
+                      style: TextStyle(
+                        color: colors.textPrimary,
+                        fontSize: 13.5,
+                        height: 1.4,
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: colors.textSecondary,
+            ),
+          ],
+        ),
       ),
     );
   }

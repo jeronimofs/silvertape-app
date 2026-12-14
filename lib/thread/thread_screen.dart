@@ -41,8 +41,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
   void initState() {
     super.initState();
     _statuses = List.of(widget.initialStatuses);
-    if (_statuses.isEmpty &&
-        widget.backend != null &&
+    if (widget.backend != null &&
         widget.accountContext != null &&
         widget.statusIds.isNotEmpty) {
       _loadContext();
@@ -51,7 +50,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   Future<void> _loadContext() async {
     setState(() {
-      _loading = true;
+      if (_statuses.isEmpty) {
+        _loading = true;
+      }
       _error = null;
     });
     try {
@@ -60,7 +61,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
         widget.statusIds.first,
       );
       if (!mounted) return;
-      final combined = [...ctx.ancestors, ...ctx.descendants];
+      final seen = <String>{};
+      final combined = <FediverseStatus>[];
+      for (final s in [
+        ...ctx.ancestors,
+        ...widget.initialStatuses,
+        ...ctx.descendants,
+      ]) {
+        if (seen.add(s.id)) {
+          combined.add(s);
+        }
+      }
       setState(() {
         _statuses = combined;
         _loading = false;
@@ -68,15 +79,19 @@ class _ThreadScreenState extends State<ThreadScreen> {
     } on FediverseApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.statusCode == 404
-            ? 'Este post não está mais disponível.'
-            : e.message;
+        if (_statuses.isEmpty) {
+          _error = e.statusCode == 404
+              ? 'Este post não está mais disponível.'
+              : e.message;
+        }
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        if (_statuses.isEmpty) {
+          _error = e.toString();
+        }
         _loading = false;
       });
     }
