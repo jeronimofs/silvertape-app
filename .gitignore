@@ -29,5 +29,6 @@ native/build/
 native/llama_cpp/llama.cpp/
 *.gguf
 
-# Generated iOS llama.cpp static library (see native/llama_cpp/build-ios.sh)
+# Generated iOS/macOS llama.cpp static libraries (see native/llama_cpp/build-ios.sh & build-macos.sh)
 ios/Frameworks/
+macos/Frameworks/

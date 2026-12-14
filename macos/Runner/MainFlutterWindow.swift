@@ -9,6 +9,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    OsLlmChannel.register(with: flutterViewController)
+    OAuthChannel.register(with: flutterViewController)
+    VaultChannel.register(with: flutterViewController)
 
     super.awakeFromNib()
   }
