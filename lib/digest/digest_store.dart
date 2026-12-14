@@ -481,6 +481,7 @@ class DigestController extends ChangeNotifier {
       }
 
       final newEntries = <DigestTootEntry>[];
+      var addedCount = 0;
       // When prepending newer posts, iterate oldest-to-newest so each prepend
       // puts the newest post/author at index 0.
       final orderedStatuses =
@@ -516,12 +517,17 @@ class DigestController extends ChangeNotifier {
         final combinedText = combinedParts.join('\n').trim();
         if (combinedText.isEmpty) continue;
 
+        final normalizedSingleLine =
+            combinedText.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final isShort = normalizedSingleLine.length <= 120;
+
         final entry = DigestTootEntry(
           status: status,
           targetStatus: target,
           createdAt: status.createdAt,
           plainText: combinedText,
-          isSummarizing: true,
+          subject: isShort ? normalizedSingleLine : null,
+          isSummarizing: !isShort,
         );
 
         final existing = _cardsByAccountId[status.account.id];
@@ -546,10 +552,13 @@ class DigestController extends ChangeNotifier {
           }
         }
 
-        if (prependNew) {
-          newEntries.insert(0, entry);
-        } else {
-          newEntries.add(entry);
+        addedCount++;
+        if (!isShort) {
+          if (prependNew) {
+            newEntries.insert(0, entry);
+          } else {
+            newEntries.add(entry);
+          }
         }
       }
 
@@ -557,7 +566,7 @@ class DigestController extends ChangeNotifier {
       notifyListeners();
 
       if (newEntries.isEmpty) {
-        return 0;
+        return addedCount;
       }
 
       if (engine == null) {
@@ -566,7 +575,7 @@ class DigestController extends ChangeNotifier {
         }
         _errorMessage = selection.unavailableReason ??
             'Nenhum modelo local disponível para gerar resumos.';
-        return newEntries.length;
+        return addedCount;
       }
 
       const promptBuilder = PromptBuilder();
@@ -612,7 +621,7 @@ class DigestController extends ChangeNotifier {
       } finally {
         await engine.unload();
       }
-      return newEntries.length;
+      return addedCount;
     } catch (e) {
       _errorMessage = e.toString();
       return 0;
