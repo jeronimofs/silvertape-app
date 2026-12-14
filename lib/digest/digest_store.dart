@@ -399,29 +399,36 @@ class DigestController extends ChangeNotifier {
       return;
     }
 
-    final nextCutoff = previousCutoff.subtract(const Duration(hours: 24));
+    var nextCutoff = previousCutoff.subtract(const Duration(hours: 24));
     _currentCutoff = nextCutoff;
     _isLoadingMore = true;
 
     try {
-      await _runWindow(
-        context: context,
-        matcher: matcher,
-        manualExcludedIds: _lastManualExcludedIds,
-        cutoff: nextCutoff,
-        maxId: _oldestTimelineStatusId,
-        sinceId: null,
-        prependNew: false,
-        updateLastUpdatedAt: false,
-        stageLabel: 'Carregando mais 24h…',
-      );
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final added = await _runWindow(
+          context: context,
+          matcher: matcher,
+          manualExcludedIds: _lastManualExcludedIds,
+          cutoff: nextCutoff,
+          maxId: _oldestTimelineStatusId,
+          sinceId: null,
+          prependNew: false,
+          updateLastUpdatedAt: false,
+          stageLabel: 'Carregando mais 24h…',
+        );
+        if (added > 0 || !_hasMoreHistory || _cancellation?.isCancelled == true) {
+          break;
+        }
+        nextCutoff = nextCutoff.subtract(const Duration(hours: 24));
+        _currentCutoff = nextCutoff;
+      }
     } finally {
       _isLoadingMore = false;
       notifyListeners();
     }
   }
 
-  Future<void> _runWindow({
+  Future<int> _runWindow({
     required AccountContext context,
     required OptOutMatcher matcher,
     required Set<String> manualExcludedIds,
@@ -457,7 +464,7 @@ class DigestController extends ChangeNotifier {
         window = const HomeTimelineWindow(statuses: [], hasMore: false);
       }
 
-      if (token.isCancelled) return;
+      if (token.isCancelled) return 0;
 
       if (!prependNew) {
         _hasMoreHistory = window.hasMore;
@@ -550,7 +557,7 @@ class DigestController extends ChangeNotifier {
       notifyListeners();
 
       if (newEntries.isEmpty) {
-        return;
+        return 0;
       }
 
       if (engine == null) {
@@ -559,7 +566,7 @@ class DigestController extends ChangeNotifier {
         }
         _errorMessage = selection.unavailableReason ??
             'Nenhum modelo local disponível para gerar resumos.';
-        return;
+        return newEntries.length;
       }
 
       const promptBuilder = PromptBuilder();
@@ -605,8 +612,10 @@ class DigestController extends ChangeNotifier {
       } finally {
         await engine.unload();
       }
+      return newEntries.length;
     } catch (e) {
       _errorMessage = e.toString();
+      return 0;
     } finally {
       _isRunning = false;
       _progress = null;

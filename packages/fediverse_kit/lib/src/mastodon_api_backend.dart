@@ -392,6 +392,20 @@ class MastodonApiBackend implements FediverseBackend {
   }
 
   @override
+  Future<FediverseStatus> unfavouriteStatus(
+    AccountContext context,
+    String statusId,
+  ) async {
+    final json = await _postJsonMap(
+      context.serverBaseUrl
+          .replace(path: '/api/v1/statuses/$statusId/unfavourite'),
+      bucketKey: context.accountKey,
+      accessToken: context.accessToken,
+    );
+    return FediverseStatus.fromJson(json);
+  }
+
+  @override
   Future<FediverseStatus> reblogStatus(
     AccountContext context,
     String statusId, {
@@ -407,12 +421,40 @@ class MastodonApiBackend implements FediverseBackend {
   }
 
   @override
+  Future<FediverseStatus> unreblogStatus(
+    AccountContext context,
+    String statusId,
+  ) async {
+    final json = await _postJsonMap(
+      context.serverBaseUrl
+          .replace(path: '/api/v1/statuses/$statusId/unreblog'),
+      bucketKey: context.accountKey,
+      accessToken: context.accessToken,
+    );
+    return FediverseStatus.fromJson(json);
+  }
+
+  @override
   Future<FediverseStatus> bookmarkStatus(
     AccountContext context,
     String statusId,
   ) async {
     final json = await _postJsonMap(
       context.serverBaseUrl.replace(path: '/api/v1/statuses/$statusId/bookmark'),
+      bucketKey: context.accountKey,
+      accessToken: context.accessToken,
+    );
+    return FediverseStatus.fromJson(json);
+  }
+
+  @override
+  Future<FediverseStatus> unbookmarkStatus(
+    AccountContext context,
+    String statusId,
+  ) async {
+    final json = await _postJsonMap(
+      context.serverBaseUrl
+          .replace(path: '/api/v1/statuses/$statusId/unbookmark'),
       bucketKey: context.accountKey,
       accessToken: context.accessToken,
     );

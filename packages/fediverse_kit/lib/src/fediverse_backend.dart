@@ -97,13 +97,28 @@ abstract interface class FediverseBackend {
     String statusId,
   );
 
+  Future<FediverseStatus> unfavouriteStatus(
+    AccountContext context,
+    String statusId,
+  );
+
   Future<FediverseStatus> reblogStatus(
     AccountContext context,
     String statusId, {
     String visibility = 'public',
   });
 
+  Future<FediverseStatus> unreblogStatus(
+    AccountContext context,
+    String statusId,
+  );
+
   Future<FediverseStatus> bookmarkStatus(
+    AccountContext context,
+    String statusId,
+  );
+
+  Future<FediverseStatus> unbookmarkStatus(
     AccountContext context,
     String statusId,
   );

@@ -385,6 +385,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 active: status.favourited,
                 onTap: () => _toggleFavourite(status),
               ),
+              const SizedBox(width: 12),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Citar',
+                onPressed: () => _openQuoteDialog(status),
+                icon: Icon(
+                  Icons.format_quote_rounded,
+                  size: 18,
+                  color: colors.textSecondary,
+                ),
+              ),
               const Spacer(),
               IconButton(
                 visualDensity: VisualDensity.compact,
@@ -429,29 +440,132 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   Future<void> _toggleFavourite(FediverseStatus status) async {
     if (widget.backend == null || widget.accountContext == null) return;
-    final updated = await widget.backend!.favouriteStatus(
-      widget.accountContext!,
-      status.id,
-    );
+    final updated = status.favourited
+        ? await widget.backend!.unfavouriteStatus(
+            widget.accountContext!,
+            status.id,
+          )
+        : await widget.backend!.favouriteStatus(
+            widget.accountContext!,
+            status.id,
+          );
     _replaceStatus(updated);
   }
 
   Future<void> _toggleReblog(FediverseStatus status) async {
     if (widget.backend == null || widget.accountContext == null) return;
-    final updated = await widget.backend!.reblogStatus(
-      widget.accountContext!,
-      status.id,
-    );
+    final updated = status.reblogged
+        ? await widget.backend!.unreblogStatus(
+            widget.accountContext!,
+            status.id,
+          )
+        : await widget.backend!.reblogStatus(
+            widget.accountContext!,
+            status.id,
+          );
     _replaceStatus(updated);
   }
 
   Future<void> _toggleBookmark(FediverseStatus status) async {
     if (widget.backend == null || widget.accountContext == null) return;
-    final updated = await widget.backend!.bookmarkStatus(
-      widget.accountContext!,
-      status.id,
-    );
+    final updated = status.bookmarked
+        ? await widget.backend!.unbookmarkStatus(
+            widget.accountContext!,
+            status.id,
+          )
+        : await widget.backend!.bookmarkStatus(
+            widget.accountContext!,
+            status.id,
+          );
     _replaceStatus(updated);
+  }
+
+  Future<void> _openQuoteDialog(FediverseStatus status) async {
+    if (widget.backend == null || widget.accountContext == null) return;
+    final colors = SilverTapeTheme.colorsOf(context);
+    final controller = TextEditingController();
+    final author = status.account.displayName.isNotEmpty
+        ? status.account.displayName
+        : status.account.username;
+    final excerpt = HtmlContentConverter.toPlainText(status.content);
+
+    final text = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.surface,
+        title: Text(
+          'Citar $author',
+          style: TextStyle(color: colors.textPrimary, fontSize: 16),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              maxLines: 4,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Escreva seu comentário sobre este post…',
+              ),
+            ),
+            if (excerpt.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: colors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  excerpt,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: colors.textSecondary, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('Publicar citação'),
+          ),
+        ],
+      ),
+    );
+
+    if (text == null || text.isEmpty || !mounted) return;
+    final refUrl = status.url ?? status.uri;
+    final fullText = refUrl.isNotEmpty ? '$text\n\n$refUrl' : text;
+    try {
+      await widget.backend!.createStatus(
+        widget.accountContext!,
+        CreateStatusRequest(
+          status: fullText,
+          idempotencyKey:
+              'quote-${status.id}-${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Citação publicada!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao citar: $e')),
+        );
+      }
+    }
   }
 
   void _replaceStatus(FediverseStatus updated) {
@@ -477,8 +591,15 @@ class _ThreadScreenState extends State<ThreadScreen> {
       if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
         continue;
       }
-      // Skip @mention or #tag-style links when possible; prefer article/web links.
-      if (seg.text.trim().startsWith('@') || seg.text.trim().startsWith('#')) {
+      // Skip @mention, #tag, and Fediverse profile/tag URLs.
+      final trimmed = seg.text.trim();
+      final pathLower = uri.path.toLowerCase();
+      if (trimmed.startsWith('@') ||
+          trimmed.startsWith('#') ||
+          uri.pathSegments.any((s) => s.startsWith('@')) ||
+          pathLower.startsWith('/users/') ||
+          pathLower.startsWith('/tags/') ||
+          pathLower.startsWith('/tag/')) {
         continue;
       }
       firstExternalUrl = url;

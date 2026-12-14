@@ -22,10 +22,12 @@ class SilverTapeApp extends StatefulWidget {
     super.key,
     this.accountStore,
     this.initialThemeMode = ThemeMode.system,
+    this.enableOnboardingGate = true,
   });
 
   final AccountStore? accountStore;
   final ThemeMode initialThemeMode;
+  final bool enableOnboardingGate;
 
   @override
   State<SilverTapeApp> createState() => _SilverTapeAppState();
@@ -34,12 +36,14 @@ class SilverTapeApp extends StatefulWidget {
 class _SilverTapeAppState extends State<SilverTapeApp> {
   late final AccountStore _accountStore;
   late ThemeMode _themeMode;
+  bool _accountsLoaded = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.accountStore != null) {
       _accountStore = widget.accountStore!;
+      _accountsLoaded = true;
     } else {
       final home = Platform.environment['HOME'];
       final appDir = (home != null &&
@@ -51,7 +55,9 @@ class _SilverTapeAppState extends State<SilverTapeApp> {
         tokenVault: PlatformTokenVault(),
         accountsFile: File('$appDir/accounts.json'),
       );
-      _accountStore.loadSaved();
+      _accountStore.loadSaved().whenComplete(() {
+        if (mounted) setState(() => _accountsLoaded = true);
+      });
     }
     _themeMode = widget.initialThemeMode;
   }
@@ -64,11 +70,16 @@ class _SilverTapeAppState extends State<SilverTapeApp> {
       theme: SilverTapeTheme.light(),
       darkTheme: SilverTapeTheme.dark(),
       themeMode: _themeMode,
-      home: SilverTapeShell(
-        accountStore: _accountStore,
-        themeMode: _themeMode,
-        onThemeModeChanged: (mode) => setState(() => _themeMode = mode),
-      ),
+      home: !_accountsLoaded
+          ? const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            )
+          : SilverTapeShell(
+              accountStore: _accountStore,
+              themeMode: _themeMode,
+              onThemeModeChanged: (mode) => setState(() => _themeMode = mode),
+              enableOnboardingGate: widget.enableOnboardingGate,
+            ),
     );
   }
 }

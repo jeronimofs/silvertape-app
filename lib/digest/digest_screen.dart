@@ -99,13 +99,15 @@ class _DigestScreenState extends State<DigestScreen> {
                                 !widget.digestController.isRunning &&
                                 overscroll > 0) {
                               final nextProgress =
-                                  (overscroll / 56.0).clamp(0.0, 1.0);
+                                  (overscroll / 28.0).clamp(0.0, 1.0);
                               if ((nextProgress - _bottomPullProgress).abs() >
                                   0.05) {
                                 setState(
                                     () => _bottomPullProgress = nextProgress);
                               }
-                              if (overscroll > 56) {
+                              if (overscroll >= 28.0 ||
+                                  (notification is ScrollEndNotification &&
+                                      overscroll >= 18.0)) {
                                 _bottomPullProgress = 0;
                                 widget.digestController.loadMore24h();
                               }
@@ -123,21 +125,15 @@ class _DigestScreenState extends State<DigestScreen> {
                               ),
                               padding: const EdgeInsets.all(16),
                               children: [
-                              _TopActionRow(
-                                engineName: widget.digestController.engineLabel,
-                                isRunning: widget.digestController.isRunning,
-                                onRefresh: widget.onRefresh,
-                              ),
                               if (widget.digestController.isRunning &&
                                   widget.digestController.progress != null) ...[
-                                const SizedBox(height: 12),
                                 _ProgressCard(
                                   progress: widget.digestController.progress!,
                                   onCancel: widget.digestController.cancel,
                                 ),
+                                const SizedBox(height: 12),
                               ],
                               if (widget.digestController.errorMessage != null) ...[
-                                const SizedBox(height: 12),
                                 SilverTapeCard(
                                   child: Text(
                                     widget.digestController.errorMessage!,
@@ -147,8 +143,8 @@ class _DigestScreenState extends State<DigestScreen> {
                                     ),
                                   ),
                                 ),
+                                const SizedBox(height: 12),
                               ],
-                              const SizedBox(height: 12),
                               if (widget.digestController.authorCards.isEmpty &&
                                   widget.digestController.items.isEmpty &&
                                   !widget.digestController.isRunning)
@@ -214,36 +210,6 @@ class _DigestScreenState extends State<DigestScreen> {
                         );
                       },
                     ),
-        ),
-      ],
-    );
-  }
-}
-
-class _TopActionRow extends StatelessWidget {
-  const _TopActionRow({
-    required this.engineName,
-    required this.isRunning,
-    required this.onRefresh,
-  });
-
-  final String engineName;
-  final bool isRunning;
-  final Future<void> Function() onRefresh;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        SilverTapePill(
-          label: engineName,
-          tone: SilverTapePillTone.accent,
-        ),
-        FilledButton.icon(
-          onPressed: isRunning ? null : onRefresh,
-          icon: const Icon(Icons.refresh_rounded, size: 16),
-          label: const Text('Atualizar'),
         ),
       ],
     );

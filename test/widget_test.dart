@@ -50,6 +50,7 @@ void main() {
       SilverTapeApp(
         accountStore: store,
         initialThemeMode: ThemeMode.light,
+        enableOnboardingGate: false,
       ),
     );
 
@@ -76,7 +77,9 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     final store = AccountStore(tokenVault: InMemoryTokenVault());
-    await tester.pumpWidget(SilverTapeApp(accountStore: store));
+    await tester.pumpWidget(
+      SilverTapeApp(accountStore: store, enableOnboardingGate: false),
+    );
 
     expect(find.text('IA 100% no dispositivo'), findsOneWidget);
     expect(find.text('Qwen3-1.7B · llama.cpp'), findsOneWidget);

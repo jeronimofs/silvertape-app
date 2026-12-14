@@ -52,6 +52,7 @@ class SilverTapeShell extends StatefulWidget {
     this.optOutMatcher,
     this.digestController,
     this.modelStore,
+    this.enableOnboardingGate = true,
   });
 
   final AccountStore accountStore;
@@ -61,6 +62,7 @@ class SilverTapeShell extends StatefulWidget {
   final OptOutMatcher? optOutMatcher;
   final DigestController? digestController;
   final ModelStore? modelStore;
+  final bool enableOnboardingGate;
 
   @override
   State<SilverTapeShell> createState() => _SilverTapeShellState();
@@ -81,6 +83,13 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   final PlatformOsLlmBridge _osBridge = PlatformOsLlmBridge();
   LlamaCppSummarizationEngine? _llamaEngine;
   String? _autoRefreshedAccountKey;
+  bool _checkingCapabilities = true;
+  OsLlmAvailability? _osAvailability;
+  bool _osPromptAcknowledged = false;
+  final TextEditingController _onboardingServerController =
+      TextEditingController();
+  bool _onboardingLoggingIn = false;
+  String? _onboardingLoginError;
 
   @override
   void initState() {
@@ -101,7 +110,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
         ModelStore(
           storageDirectory: Directory(baseDir),
         );
-    _modelStore.refreshStatus();
+    _initCapabilities();
     if (widget.optOutMatcher != null) {
       _loadedMatcher = widget.optOutMatcher;
     } else {
@@ -109,9 +118,25 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
     }
   }
 
+  Future<void> _initCapabilities() async {
+    await _modelStore.refreshStatus();
+    OsLlmAvailability availability;
+    try {
+      availability = await _osBridge.checkAvailability('pt-BR');
+    } catch (_) {
+      availability = const OsLlmAvailability(available: false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _osAvailability = availability;
+      _checkingCapabilities = false;
+    });
+  }
+
   @override
   void dispose() {
     widget.accountStore.removeListener(_syncActiveContext);
+    _onboardingServerController.dispose();
     // Frees the ~1.1 GB model held by the llama.cpp worker isolate.
     _llamaEngine?.unload();
     super.dispose();
@@ -181,12 +206,315 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
     );
   }
 
+  Widget? _buildOnboardingGateIfNeeded(BuildContext context) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    if (_checkingCapabilities) {
+      return Scaffold(
+        backgroundColor: colors.background,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(
+                'Verificando suporte a IA no dispositivo…',
+                style: TextStyle(color: colors.textSecondary, fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final hasOsLlm = _osAvailability?.available == true;
+    final hasQwen = _modelStore.status == ModelDownloadStatus.ready;
+
+    // Step 1: Model check / download gate (before any other screen).
+    if (hasOsLlm && !_osPromptAcknowledged && !hasQwen) {
+      return Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: SilverTapeCard(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(Icons.memory_rounded, size: 40, color: colors.accent),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Modelo nativo disponível',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Seu dispositivo possui suporte nativo a um modelo de linguagem local '
+                        '(${_osAvailability?.providerName ?? 'sistema operacional'}). '
+                        'Os resumos serão gerados diretamente no aparelho, sem enviar seus dados para fora.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        onPressed: () =>
+                            setState(() => _osPromptAcknowledged = true),
+                        child: const Text('Continuar'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (!hasOsLlm && !hasQwen) {
+      final st = _modelStore.status;
+      return Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: SilverTapeCard(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(
+                        Icons.download_for_offline_outlined,
+                        size: 40,
+                        color: colors.accent,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Baixar modelo local (Qwen3-1.7B)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Este aparelho não oferece um modelo de IA nativo compatível. '
+                        'Para resumir seus posts com privacidade no próprio dispositivo, é necessário baixar o modelo Qwen3-1.7B (~1,11 GB).',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      if (st == ModelDownloadStatus.downloading) ...[
+                        LinearProgressIndicator(
+                          value: _modelStore.progressFraction,
+                          backgroundColor: colors.surfaceAlt,
+                          color: colors.accent,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Baixando… ${(_modelStore.progressFraction * 100).toStringAsFixed(0)}%',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: _modelStore.cancelDownload,
+                          child: Text(
+                            'Cancelar download',
+                            style: TextStyle(color: colors.danger),
+                          ),
+                        ),
+                      ] else if (st == ModelDownloadStatus.verifying) ...[
+                        const Center(child: CircularProgressIndicator()),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Verificando integridade (SHA-256)…',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ] else ...[
+                        if (_modelStore.errorMessage != null) ...[
+                          Text(
+                            _modelStore.errorMessage!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.danger,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        FilledButton.icon(
+                          onPressed: () => _modelStore.downloadModel(),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Baixar agora'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Step 2: Account gate (before entering the main app).
+    if (widget.accountStore.accounts.isEmpty) {
+      return Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: SilverTapeCard(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(
+                        Icons.person_add_alt_1_rounded,
+                        size: 40,
+                        color: colors.accent,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Conectar conta do Fediverso',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Informe o endereço do seu servidor Mastodon ou compatível para entrar com OAuth.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _onboardingServerController,
+                        enabled: !_onboardingLoggingIn,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Servidor',
+                          hintText: 'ex: mastodon.social ou bolha.us',
+                        ),
+                        onSubmitted: (_) => _runOnboardingLogin(),
+                      ),
+                      if (_onboardingLoginError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _onboardingLoginError!,
+                          style: TextStyle(color: colors.danger, fontSize: 12),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed:
+                            _onboardingLoggingIn ? null : _runOnboardingLogin,
+                        icon: _onboardingLoggingIn
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.login_rounded, size: 18),
+                        label: Text(
+                          _onboardingLoggingIn
+                              ? 'Autenticando…'
+                              : 'Entrar (OAuth + PKCE)',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return null;
+  }
+
+  Future<void> _runOnboardingLogin() async {
+    final server = _onboardingServerController.text.trim();
+    if (server.isEmpty) {
+      setState(() => _onboardingLoginError = 'Informe um servidor válido.');
+      return;
+    }
+    setState(() {
+      _onboardingLoggingIn = true;
+      _onboardingLoginError = null;
+    });
+    try {
+      final res = await _oauthCoordinator.login(server);
+      await widget.accountStore.addAccount(
+        res.account,
+        res.accessToken,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _onboardingLoginError = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _onboardingLoggingIn = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = SilverTapeTheme.colorsOf(context);
     return ListenableBuilder(
-      listenable: widget.accountStore,
+      listenable: Listenable.merge([widget.accountStore, _modelStore]),
       builder: (context, _) {
+        if (widget.enableOnboardingGate) {
+          final gate = _buildOnboardingGateIfNeeded(context);
+          if (gate != null) return gate;
+        }
+
         return LayoutBuilder(
           builder: (context, constraints) {
             final isWide =
@@ -827,16 +1155,12 @@ class _SettingsView extends StatelessWidget {
                           ),
                         ] else if (st == ModelDownloadStatus.ready) ...[
                           const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            onPressed: modelStore.deleteModel,
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              size: 16,
-                              color: colors.danger,
-                            ),
-                            label: Text(
-                              'Remover modelo',
-                              style: TextStyle(color: colors.danger),
+                          Text(
+                            'Modelo carregado no dispositivo. Os resumos são gerados localmente no seu aparelho, sem enviar seus posts para servidores externos.',
+                            style: TextStyle(
+                              color: colors.textSecondary,
+                              fontSize: 12,
+                              height: 1.4,
                             ),
                           ),
                         ] else ...[
