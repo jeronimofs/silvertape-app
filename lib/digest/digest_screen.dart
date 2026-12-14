@@ -83,11 +83,24 @@ class DigestScreen extends StatelessWidget {
                   : ListenableBuilder(
                       listenable: digestController,
                       builder: (context, _) {
-                        return RefreshIndicator(
-                          onRefresh: onRefresh,
-                          child: ListView(
-                            padding: const EdgeInsets.all(16),
-                            children: [
+                        return NotificationListener<ScrollNotification>(
+                          onNotification: (notification) {
+                            if (digestController.hasMoreHistory &&
+                                !digestController.isRunning &&
+                                notification.metrics.pixels >
+                                    notification.metrics.maxScrollExtent + 56) {
+                              digestController.loadMore24h();
+                            }
+                            return false;
+                          },
+                          child: RefreshIndicator(
+                            onRefresh: onRefresh,
+                            child: ListView(
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              padding: const EdgeInsets.all(16),
+                              children: [
                               _TopActionRow(
                                 engineName: digestController.engineLabel,
                                 isRunning: digestController.isRunning,
@@ -135,16 +148,18 @@ class DigestScreen extends StatelessWidget {
                                   const SizedBox(height: 10),
                                 ],
                                 if (digestController.hasMoreHistory) ...[
-                                  const SizedBox(height: 4),
-                                  OutlinedButton.icon(
-                                    onPressed: digestController.isRunning
-                                        ? null
-                                        : digestController.loadMore24h,
-                                    icon: const Icon(
-                                      Icons.history_rounded,
-                                      size: 18,
+                                  const SizedBox(height: 6),
+                                  Center(
+                                    child: Text(
+                                      digestController.isRunning
+                                          ? 'Carregando mais 24h…'
+                                          : 'Puxe para cima no fim da lista para carregar mais 24h',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: colors.textSecondary,
+                                        fontSize: 11.5,
+                                      ),
                                     ),
-                                    label: const Text('Carregar mais 24 horas'),
                                   ),
                                   const SizedBox(height: 8),
                                 ],
@@ -168,7 +183,8 @@ class DigestScreen extends StatelessWidget {
                                   height: 1.4,
                                 ),
                               ),
-                            ],
+                              ],
+                            ),
                           ),
                         );
                       },

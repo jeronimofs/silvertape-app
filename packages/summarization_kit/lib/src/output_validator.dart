@@ -57,8 +57,8 @@ class OutputValidator {
     cleaned = cleaned.replaceFirst(RegExp(r'\.+$'), '').trim();
     if (cleaned.isEmpty) return null;
 
-    if (cleaned.length > 140) {
-      cleaned = '${cleaned.substring(0, 140).trimRight()}…';
+    if (cleaned.length > 220) {
+      cleaned = '${cleaned.substring(0, 220).trimRight()}…';
     }
     return cleaned;
   }

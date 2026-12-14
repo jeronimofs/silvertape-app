@@ -80,6 +80,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
   final EngineSelector _engineSelector = const EngineSelector();
   final PlatformOsLlmBridge _osBridge = PlatformOsLlmBridge();
   LlamaCppSummarizationEngine? _llamaEngine;
+  String? _autoRefreshedAccountKey;
 
   @override
   void initState() {
@@ -137,6 +138,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
     final ctx = await widget.accountStore.activeContext();
     if (mounted) {
       setState(() => _activeContext = ctx);
+      _maybeAutoRefreshDigest();
     }
   }
 
@@ -147,10 +149,36 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
         setState(() {
           _loadedMatcher = OptOutMatcher.fromPatternsJson(jsonStr);
         });
+        _maybeAutoRefreshDigest();
       }
     } catch (_) {
       // Keeps matcher null until loaded; fails closed if needed.
     }
+  }
+
+  void _maybeAutoRefreshDigest() {
+    if (widget.digestController != null) return;
+    final ctx = _activeContext;
+    final matcher = _loadedMatcher;
+    final active = widget.accountStore.activeAccount;
+    if (ctx == null ||
+        matcher == null ||
+        active == null ||
+        active.needsRelogin ||
+        _digestController.isRunning) {
+      return;
+    }
+    if (_autoRefreshedAccountKey == ctx.accountKey &&
+        !_digestController.needsFullRefresh24h &&
+        _digestController.authorCards.isNotEmpty) {
+      return;
+    }
+    _autoRefreshedAccountKey = ctx.accountKey;
+    _digestController.runDigest(
+      context: ctx,
+      matcher: matcher,
+      manualExcludedIds: _manualExcludedIds,
+    );
   }
 
   @override
@@ -238,6 +266,8 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
             final author = entry.targetStatus.account.displayName.isNotEmpty
                 ? entry.targetStatus.account.displayName
                 : entry.targetStatus.account.username;
+            final boostedBy =
+                entry.status.reblog != null ? entry.status.account : null;
             Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => ThreadScreen(
@@ -246,6 +276,7 @@ class _SilverTapeShellState extends State<SilverTapeShell> {
                   initialStatuses: [entry.targetStatus],
                   backend: _backend,
                   accountContext: _activeContext,
+                  boostedBy: boostedBy,
                 ),
               ),
             );

@@ -239,6 +239,7 @@ class MastodonApiBackend implements FediverseBackend {
     AccountContext context, {
     Uri? pageUrl,
     String? maxId,
+    String? sinceId,
     int limit = 40,
   }) async {
     final uri = pageUrl ??
@@ -247,6 +248,7 @@ class MastodonApiBackend implements FediverseBackend {
           queryParameters: <String, String>{
             'limit': '$limit',
             if (maxId != null && maxId.isNotEmpty) 'max_id': maxId,
+            if (sinceId != null && sinceId.isNotEmpty) 'since_id': sinceId,
           },
         );
     final response = await _send(

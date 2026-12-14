@@ -13,11 +13,13 @@ class HomeTimelineWindow {
     required this.statuses,
     required this.hasMore,
     this.oldestSeenId,
+    this.newestSeenId,
   });
 
   final List<FediverseStatus> statuses;
   final bool hasMore;
   final String? oldestSeenId;
+  final String? newestSeenId;
 }
 
 /// App-layer [DigestDataSource] backed by [FediverseBackend].
@@ -74,19 +76,23 @@ class FediverseDigestDataSource implements DigestDataSource {
     AccountContext context, {
     required DateTime cutoff,
     String? maxId,
+    String? sinceId,
     int maxPosts = 400,
   }) async {
     final collected = <FediverseStatus>[];
     Uri? nextUrl;
     var currentMaxId = maxId;
+    var currentSinceId = sinceId;
     var hasMore = false;
     String? oldestSeenId;
+    String? newestSeenId;
 
     while (collected.length < maxPosts) {
       final page = await backend.fetchHomeTimeline(
         context,
         pageUrl: nextUrl,
         maxId: nextUrl == null ? currentMaxId : null,
+        sinceId: nextUrl == null ? currentSinceId : null,
       );
       if (page.items.isEmpty) {
         hasMore = false;
@@ -95,6 +101,7 @@ class FediverseDigestDataSource implements DigestDataSource {
 
       var hitCutoff = false;
       for (final status in page.items) {
+        newestSeenId ??= status.id;
         if (status.createdAt.toUtc().isBefore(cutoff)) {
           hitCutoff = true;
           break;
@@ -115,12 +122,14 @@ class FediverseDigestDataSource implements DigestDataSource {
       hasMore = true;
       nextUrl = page.links.next;
       currentMaxId = null;
+      currentSinceId = null;
     }
 
     return HomeTimelineWindow(
       statuses: collected,
       hasMore: hasMore,
       oldestSeenId: oldestSeenId,
+      newestSeenId: newestSeenId,
     );
   }
 
@@ -274,7 +283,9 @@ class DigestController extends ChangeNotifier {
   final Set<String> _seenStatusIds = {};
   final Map<String, bool> _optOutCache = {};
   DateTime? _currentCutoff;
+  DateTime? _lastUpdatedAt;
   String? _oldestTimelineStatusId;
+  String? _newestTimelineStatusId;
   AccountContext? _lastContext;
   OptOutMatcher? _lastMatcher;
   Set<String> _lastManualExcludedIds = const {};
@@ -283,6 +294,10 @@ class DigestController extends ChangeNotifier {
 
   bool get isRunning => _isRunning;
   bool get hasMoreHistory => _hasMoreHistory;
+  bool get needsFullRefresh24h =>
+      _lastUpdatedAt == null ||
+      DateTime.now().toUtc().difference(_lastUpdatedAt!) >
+          const Duration(hours: 24);
   DigestRunProgress? get progress => _progress;
   String? get errorMessage => _errorMessage;
   List<DigestItem> get items => _items;
@@ -324,24 +339,50 @@ class DigestController extends ChangeNotifier {
     DigestPipelineConfig config = const DigestPipelineConfig(),
   }) async {
     if (_isRunning) return;
-    _authorCards = [];
-    _cardsByAccountId.clear();
-    _seenStatusIds.clear();
-    _oldestTimelineStatusId = null;
-    _hasMoreHistory = false;
-    _currentCutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+    final accountChanged = _lastContext?.accountKey != context.accountKey;
+    final fullRefresh =
+        needsFullRefresh24h || _authorCards.isEmpty || accountChanged;
+
     _lastContext = context;
     _lastMatcher = matcher;
     _lastManualExcludedIds = manualExcludedIds;
 
-    await _runWindow(
-      context: context,
-      matcher: matcher,
-      manualExcludedIds: manualExcludedIds,
-      cutoff: _currentCutoff!,
-      maxId: null,
-      stageLabel: 'Buscando feed das últimas 24h…',
-    );
+    if (fullRefresh) {
+      _authorCards = [];
+      _cardsByAccountId.clear();
+      _seenStatusIds.clear();
+      _oldestTimelineStatusId = null;
+      _newestTimelineStatusId = null;
+      _hasMoreHistory = false;
+      _currentCutoff =
+          DateTime.now().toUtc().subtract(const Duration(hours: 24));
+
+      await _runWindow(
+        context: context,
+        matcher: matcher,
+        manualExcludedIds: manualExcludedIds,
+        cutoff: _currentCutoff!,
+        maxId: null,
+        sinceId: null,
+        prependNew: false,
+        updateLastUpdatedAt: true,
+        stageLabel: 'Buscando feed das últimas 24h…',
+      );
+    } else {
+      final sinceCutoff =
+          _lastUpdatedAt!.subtract(const Duration(minutes: 1));
+      await _runWindow(
+        context: context,
+        matcher: matcher,
+        manualExcludedIds: manualExcludedIds,
+        cutoff: sinceCutoff,
+        maxId: null,
+        sinceId: _newestTimelineStatusId,
+        prependNew: true,
+        updateLastUpdatedAt: true,
+        stageLabel: 'Buscando posts mais recentes…',
+      );
+    }
   }
 
   /// Loads the previous 24-hour window and integrates new posts into existing cards.
@@ -365,6 +406,9 @@ class DigestController extends ChangeNotifier {
       manualExcludedIds: _lastManualExcludedIds,
       cutoff: nextCutoff,
       maxId: _oldestTimelineStatusId,
+      sinceId: null,
+      prependNew: false,
+      updateLastUpdatedAt: false,
       stageLabel: 'Carregando mais 24h…',
     );
   }
@@ -375,6 +419,9 @@ class DigestController extends ChangeNotifier {
     required Set<String> manualExcludedIds,
     required DateTime cutoff,
     required String? maxId,
+    required String? sinceId,
+    required bool prependNew,
+    required bool updateLastUpdatedAt,
     required String stageLabel,
   }) async {
     _isRunning = true;
@@ -396,6 +443,7 @@ class DigestController extends ChangeNotifier {
           context,
           cutoff: cutoff,
           maxId: maxId,
+          sinceId: sinceId,
         );
       } else {
         window = const HomeTimelineWindow(statuses: [], hasMore: false);
@@ -403,14 +451,27 @@ class DigestController extends ChangeNotifier {
 
       if (token.isCancelled) return;
 
-      _hasMoreHistory = window.hasMore;
-      if (window.oldestSeenId != null) {
-        _oldestTimelineStatusId = window.oldestSeenId;
+      if (!prependNew) {
+        _hasMoreHistory = window.hasMore;
+        if (window.oldestSeenId != null) {
+          _oldestTimelineStatusId = window.oldestSeenId;
+        }
+      }
+      if (window.newestSeenId != null &&
+          (_newestTimelineStatusId == null || prependNew)) {
+        _newestTimelineStatusId = window.newestSeenId;
+      }
+      if (updateLastUpdatedAt) {
+        _lastUpdatedAt = DateTime.now().toUtc();
       }
 
       final newEntries = <DigestTootEntry>[];
+      // When prepending newer posts, iterate oldest-to-newest so each prepend
+      // puts the newest post/author at index 0.
+      final orderedStatuses =
+          prependNew ? window.statuses.reversed : window.statuses;
 
-      for (final status in window.statuses) {
+      for (final status in orderedStatuses) {
         if (!_seenStatusIds.add(status.id)) continue;
 
         // 3a. Discard replies to another toot.
@@ -440,16 +501,6 @@ class DigestController extends ChangeNotifier {
         final combinedText = combinedParts.join('\n').trim();
         if (combinedText.isEmpty) continue;
 
-        // 3d / 4. First appearance keeps newest authors on top; older windows integrate into existing cards.
-        final card = _cardsByAccountId.putIfAbsent(status.account.id, () {
-          final created = DigestAuthorCard(
-            account: status.account,
-            entries: [],
-          );
-          _authorCards.add(created);
-          return created;
-        });
-
         final entry = DigestTootEntry(
           status: status,
           targetStatus: target,
@@ -457,8 +508,34 @@ class DigestController extends ChangeNotifier {
           plainText: combinedText,
           isSummarizing: true,
         );
-        card.entries.add(entry);
-        newEntries.add(entry);
+
+        final existing = _cardsByAccountId[status.account.id];
+        if (existing != null) {
+          if (prependNew) {
+            existing.entries.insert(0, entry);
+            _authorCards.remove(existing);
+            _authorCards.insert(0, existing);
+          } else {
+            existing.entries.add(entry);
+          }
+        } else {
+          final created = DigestAuthorCard(
+            account: status.account,
+            entries: [entry],
+          );
+          _cardsByAccountId[status.account.id] = created;
+          if (prependNew) {
+            _authorCards.insert(0, created);
+          } else {
+            _authorCards.add(created);
+          }
+        }
+
+        if (prependNew) {
+          newEntries.insert(0, entry);
+        } else {
+          newEntries.add(entry);
+        }
       }
 
       // Draw all author cards immediately with "[dd/MM HH:mm]: Resumindo" placeholders.
@@ -541,6 +618,8 @@ class DigestController extends ChangeNotifier {
     _cardsByAccountId.clear();
     _seenStatusIds.clear();
     _oldestTimelineStatusId = null;
+    _newestTimelineStatusId = null;
+    _lastUpdatedAt = null;
     _hasMoreHistory = false;
     notifyListeners();
   }

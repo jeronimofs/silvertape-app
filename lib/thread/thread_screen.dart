@@ -19,6 +19,7 @@ class ThreadScreen extends StatefulWidget {
     this.initialStatuses = const [],
     this.backend,
     this.accountContext,
+    this.boostedBy,
   });
 
   final String title;
@@ -26,6 +27,7 @@ class ThreadScreen extends StatefulWidget {
   final List<FediverseStatus> initialStatuses;
   final FediverseBackend? backend;
   final AccountContext? accountContext;
+  final FediverseAccount? boostedBy;
 
   @override
   State<ThreadScreen> createState() => _ThreadScreenState();
@@ -127,11 +129,18 @@ class _ThreadScreenState extends State<ThreadScreen> {
                         )
                       : ListView.separated(
                           padding: const EdgeInsets.all(16),
-                          itemCount: _threadedNodes().length,
+                          itemCount: _threadedNodes().length +
+                              (widget.boostedBy != null ? 1 : 0),
                           separatorBuilder: (_, _) =>
                               const SizedBox(height: 10),
                           itemBuilder: (context, index) {
-                            final node = _threadedNodes()[index];
+                            if (widget.boostedBy != null && index == 0) {
+                              return _buildBoostBanner(widget.boostedBy!);
+                            }
+                            final nodeIndex = widget.boostedBy != null
+                                ? index - 1
+                                : index;
+                            final node = _threadedNodes()[nodeIndex];
                             return _buildStatusCard(node.status, node.depth);
                           },
                         ),
@@ -184,6 +193,36 @@ class _ThreadScreenState extends State<ThreadScreen> {
       visit(s, 0);
     }
     return result;
+  }
+
+  Widget _buildBoostBanner(FediverseAccount account) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    final name =
+        account.displayName.isNotEmpty ? account.displayName : account.username;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.repeat_rounded, size: 18, color: colors.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Retootado por $name (${_fullHandle(account)})',
+              style: TextStyle(
+                color: colors.textPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String _fullHandle(FediverseAccount account) {
@@ -306,20 +345,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ),
             for (final media in status.mediaAttachments) ...[
               const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: colors.surfaceAlt,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  media.description != null && media.description!.isNotEmpty
-                      ? '[${media.type}] ${media.description}'
-                      : '[${media.type} anexo]',
-                  style: TextStyle(color: colors.textSecondary, fontSize: 12),
-                ),
-              ),
+              _buildMediaThumbnail(media),
             ],
           ],
           const SizedBox(height: 10),
@@ -421,6 +447,146 @@ class _ThreadScreenState extends State<ThreadScreen> {
       final idx = _statuses.indexWhere((s) => s.id == updated.id);
       if (idx >= 0) _statuses[idx] = updated;
     });
+  }
+
+  Widget _buildMediaThumbnail(MediaAttachment media) {
+    final colors = SilverTapeTheme.colorsOf(context);
+    final thumbUrl =
+        (media.previewUrl != null && media.previewUrl!.isNotEmpty)
+            ? media.previewUrl!
+            : (media.url ?? '');
+    final fullUrl =
+        (media.url != null && media.url!.isNotEmpty) ? media.url! : thumbUrl;
+    final alt = media.description?.trim() ?? '';
+    final isVideo = media.type == 'video' || media.type == 'gifv';
+
+    return InkWell(
+      onTap: fullUrl.isNotEmpty
+          ? () => _openMediaViewer(fullUrl, alt)
+          : null,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: colors.surfaceAlt,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: colors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (thumbUrl.isNotEmpty)
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: Image.network(
+                      thumbUrl,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          '[${media.type} anexo]',
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (isVideo)
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 28,
+                      ),
+                    ),
+                ],
+              ),
+            if (alt.isNotEmpty || thumbUrl.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: Text(
+                  alt.isNotEmpty ? alt : '[${media.type} anexo]',
+                  style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openMediaViewer(String url, String altText) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.black,
+          insetPadding: const EdgeInsets.all(12),
+          child: Stack(
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: InteractiveViewer(
+                      minScale: 0.5,
+                      maxScale: 4.0,
+                      child: Image.network(
+                        url,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Não foi possível carregar a mídia.',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (altText.isNotEmpty)
+                    Container(
+                      width: double.infinity,
+                      color: Colors.black87,
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        altText,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black54,
+                  ),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   String _formatDateTime(DateTime dt) {

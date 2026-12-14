@@ -58,6 +58,7 @@ abstract interface class FediverseBackend {
     AccountContext context, {
     Uri? pageUrl,
     String? maxId,
+    String? sinceId,
     int limit = 40,
   });
 
